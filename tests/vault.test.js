@@ -74,7 +74,10 @@ test('pairing resumes from an origin-bound sealed credential; exports require op
 
 test('temporary exports expire and normal shutdown removes current copies',async t=>{
  let time=Date.now();const directory=await temporary(t),exports=await openExports(directory,{now:()=>time});t.after(()=>exports.close());await exports.setEnabled(true);
- const result=await exports.create({extension:'pdf'},bytes);time+=EXPORT_TTL_MS+1000;await exports.clean();await assert.rejects(stat(result.localPath),e=>e.code==='ENOENT');
+ const result=await exports.create({extension:'pdf'},bytes);
+ // The filesystem timestamps the file after Windows finishes protecting the directory.
+ time=(await stat(result.localPath)).mtimeMs+EXPORT_TTL_MS+1000;
+ await exports.clean();await assert.rejects(stat(result.localPath),e=>e.code==='ENOENT');
  const second=await exports.create({extension:'pdf'},bytes);await exports.close();await assert.rejects(stat(second.localPath),e=>e.code==='ENOENT');
  await assert.rejects(exports.create({extension:'pdf'},bytes),/disabled/);
 });

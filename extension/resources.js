@@ -15,7 +15,6 @@ import {appendHighlightedText,appendHighlightedPassages} from './search-highligh
 import {wireProductLinks} from './product-links.js';
 import {readCourseOutline} from './brightspace-client.js';
 import {downloadableFile,resourceTypeLabel} from './file-downloads.js';
-import {documentFormat} from './document-formats.js';
 import {enhanceSemesterPicker} from './semester-picker.js';
 import {animateDisclosure} from './ui-motion.js';
 import {createSyncStatus} from './sync-progress.js';
@@ -241,7 +240,7 @@ function render(catalog) {
           saveAs.setAttribute('aria-label',`Choose save location for ${e.title}`);
           saveAs.addEventListener('click',()=>startDownload(true));
           controls.append(button,saveAs,note,details);row.append(controls);
-          if(!hosted && showCacheControls && documentFormat(file.url,{provider})) {
+          if(!hosted && showCacheControls) {
             const cache=document.createElement('button');cache.className='cache-document';cache.dataset.cacheKey=e.key;
             cache.title=`Cache ${e.title} locally`;cache.setAttribute('aria-label',cache.title);
             const cacheNote=document.createElement('span');cacheNote.className='cache-status';cacheNote.setAttribute('role','status');

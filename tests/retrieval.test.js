@@ -24,12 +24,12 @@ async function temporary(t) {
   const root=path.resolve('.cache/tests');await mkdir(root,{recursive:true});const directory=await mkdtemp(path.join(root,'brightspace-retrieval-test-'));
   t.after(async()=>{if(!directory.startsWith(root+path.sep) || !path.basename(directory).startsWith('brightspace-retrieval-test-')) throw new Error('Unsafe cleanup path.');await rm(directory,{recursive:true,force:true});});return directory;
 }
-async function fixture(t,extension='pdf') {
+async function fixture(t,extension='pdf',original) {
   const directory=await temporary(t),app=await createCompanion({directory,port:0,pairingCode:'123456789a'});
   const pairing=await fetch(app.url+'/v1/pair',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({code:'123456789a'})}).then(r=>r.json());
   const headers={Origin:origin,Authorization:`Bearer ${pairing.token}`,'Content-Type':'application/json'};
   const catalog=snapshot();catalog.courses[0].entries[1].sourceUrl=catalog.courses[0].entries[1].sourceUrl.replace(/\.pdf$/,'.'+extension);
-  const fileBytes=extension==='pdf'?bytes:officeFixture(extension),format=documentFormat(catalog.courses[0].entries[1].sourceUrl);
+  const fileBytes=original ?? (extension==='pdf'?bytes:officeFixture(extension)),format=documentFormat(catalog.courses[0].entries[1].sourceUrl);
   const sync=await fetch(app.url+'/v1/catalog/semesters',{method:'PUT',headers,body:JSON.stringify(catalog)});assert.equal(sync.status,200);
   let upstream=0,login=false,enabled=true;
   const fetcher=async(url,options={})=>{
@@ -63,6 +63,31 @@ test('PPTX and DOCX traverse the real worker, cache and MCP with correct extensi
   });
 });
 
+test('An uncached notebook can be read as source text through MCP without executing its cells',async t=>{
+  const notebook=JSON.stringify({nbformat:4,nbformat_minor:5,metadata:{},cells:[{cell_type:'code',source:['print("notebook example")\n'],outputs:[],metadata:{},execution_count:null}]});
+  const f=await fixture(t,'ipynb',Buffer.from(notebook));
+  const catalog=await f.call('search_catalog',{courseId:'200',query:'gratitude.ipynb'});
+  assert.equal(catalog.entries[0].cacheSupported,true);
+  assert.equal(catalog.entries[0].extension,'ipynb');
+  const pending=await f.call('request_document',{courseId:'200',key:'document:20',waitSeconds:0});
+  await f.worker.connect();
+  const ready=await f.call('get_document_request',{requestId:pending.requestId,waitSeconds:5});
+  assert.equal(ready.state,'ready');
+  assert.equal(ready.document.fileName,'gratitude.ipynb');
+  assert.equal(ready.document.textReadingSupported,true);
+  const page=await f.call('read_document_text',{id:ready.document.id,limit:60});
+  assert.equal(page.hasMore,true);
+  const remaining=await f.call('read_document_text',{id:ready.document.id,offset:page.nextOffset,sha256:page.sha256});
+  assert.equal(page.text+remaining.text,notebook);
+  const file=await f.client.readResource({uri:ready.document.uri});
+  assert.deepEqual(Buffer.from(file.contents[0].blob,'base64'),Buffer.from(notebook));
+  assert.equal((await f.call('request_document',{courseId:'200',key:'document:20',waitSeconds:0})).source,'cache');
+  assert.equal(f.upstream(),1);
+  f.worker.stop();
+  const reopened=await openCache(f.directory);
+  assert.deepEqual((await reopened.read(ready.document.id)).bytes,Buffer.from(notebook));
+});
+
 test('MCP uncached request survives an offline extension, deduplicates, wakes the real worker via WebSocket, and returns identical PDF bytes',async t=>{
   const f=await fixture(t);
   const a=await f.call('request_document',{courseId:'200',key:'document:20',waitSeconds:0});
@@ -80,7 +105,7 @@ test('MCP uncached request survives an offline extension, deduplicates, wakes th
   assert.equal(repeated.state,'ready');assert.equal(repeated.source,'cache');assert.equal(f.upstream(),1);
   assert.equal(JSON.stringify([a,b,ready,repeated]).includes(f.pairing.token),false);
   assert.equal(JSON.stringify(ready).includes('leaseId'),false);
-  await assert.rejects(f.call('request_document',{courseId:'200',key:'document:21',waitSeconds:0}),/PDF/);
+  await assert.rejects(f.call('request_document',{courseId:'200',key:'document:21',waitSeconds:0}),/not an accessible Brightspace-hosted file/);
   await assert.rejects(f.call('request_document',{courseId:'200',key:'document:999',waitSeconds:0}),/not in the synced catalog/);
   await assert.rejects(f.call('request_document',{courseId:'200',key:'document:20',url:'https://evil.example/'}),/Unknown retrieval parameter/);
 });

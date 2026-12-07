@@ -2682,6 +2682,15 @@ function textPage(text, { offset = 0, limit = 12e3 } = {}) {
 var MAX_XML = 4 * 1024 * 1024;
 var MAX_TOTAL_XML = 16 * 1024 * 1024;
 var MAX_TEXT = 2 * 1024 * 1024;
+function readPlainText(bytes) {
+  if (bytes.length > MAX_TEXT) return null;
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return /[\x00-\x08\x0b\x0e-\x1f\x7f]/.test(text) ? null : text;
+  } catch {
+    return null;
+  }
+}
 function xmlText(bytes, { slide = false } = {}) {
   const xml = strFromU8(bytes);
   if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new Error("Document XML declarations are not supported.");
@@ -2762,5 +2771,6 @@ function documentTextPage(bytes, extension, { offset = 0, limit = 12e3 } = {}) {
 }
 export {
   documentTextPage,
-  extractDocumentText
+  extractDocumentText,
+  readPlainText
 };

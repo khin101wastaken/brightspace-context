@@ -53,10 +53,11 @@ export async function createCompanion({directory,port=47653,budgetBytes,pairingC
         if(!link || !['GET','HEAD'].includes(req.method))return send(res,404,{error:'Download link is invalid or expired. Request a new link through MCP.'});
         const result=await (link.provider==='demo'?demo.cache:cache).read(link.id);
         if(!result || result.entry.sha256!==link.sha256 || documentLinks.get(token,client)!==link)return send(res,404,{error:'Cached document changed or is no longer available. Request a new link.'});
-        const extension=`.${result.entry.extension}`,title=result.entry.title;
-        const basename=result.entry.assignmentId && title.toLowerCase().endsWith(extension)?title.slice(0,-extension.length):title;
-        const filename=basename.replace(/[\\/:*?"<>|\x00-\x1f\x7f]/g,'_').slice(0,120).toWellFormed()+extension;
-        res.writeHead(200,{'Content-Type':result.entry.mimeType,'Content-Length':result.bytes.length,'Content-Disposition':`attachment; filename="document.${result.entry.extension}"; filename*=UTF-8''${encodeURIComponent(filename).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16))}`});
+        const extension=result.entry.extension?`.${result.entry.extension}`:'';
+        const original=result.entry.fileName;
+        const basename=extension?original.slice(0,-extension.length):original;
+        const filename=(basename.replace(/[\\/:*?"<>|\x00-\x1f\x7f]/g,'_').slice(0,120).toWellFormed() || 'document')+extension;
+        res.writeHead(200,{'Content-Type':result.entry.mimeType,'Content-Length':result.bytes.length,'Content-Disposition':`attachment; filename="document${extension}"; filename*=UTF-8''${encodeURIComponent(filename).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16))}`});
         res.end(req.method==='HEAD'?undefined:result.bytes);return;
       }
       if(url.pathname==='/demo' || url.pathname.startsWith('/demo/')) {
@@ -127,7 +128,7 @@ export async function createCompanion({directory,port=47653,budgetBytes,pairingC
         const value=JSON.parse((await body(req,1024)).toString());
         if(!/^[a-f0-9]{64}$/.test(value.id) || value.acknowledgePlaintext!==true || Object.keys(value).some(key=>!['id','acknowledgePlaintext'].includes(key)))throw new Error('An explicit plaintext-export acknowledgement and document ID are required.');
         const result=await cache.read(value.id);if(!result)return send(res,404,{error:'Document is no longer cached.'});
-        return send(res,200,{...await exports.create(result.entry,result.bytes),id:value.id,mimeType:result.entry.mimeType});
+        return send(res,200,{...await exports.create(result.entry,result.bytes),id:value.id,fileName:result.entry.fileName,mimeType:result.entry.mimeType});
       }
       if(req.method==='POST' && url.pathname==='/v1/cache/links') {
         const value=JSON.parse((await body(req,1024)).toString());
@@ -179,7 +180,7 @@ export async function createCompanion({directory,port=47653,budgetBytes,pairingC
       const file=url.pathname.match(/^\/v1\/cache\/files\/([a-f0-9]{64})$/);
       if(req.method==='GET' && file) {
         const result=await cache.read(file[1]);if(!result) return send(res,404,{error:'Document is no longer cached.'});
-        res.writeHead(200,{'Content-Type':result.entry.mimeType,'Content-Length':result.bytes.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(result.bytes);return;
+        res.writeHead(200,{'Content-Type':result.entry.mimeType,'Content-Length':result.bytes.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Disposition':'attachment','Content-Security-Policy':"default-src 'none'; sandbox"});res.end(result.bytes);return;
       }
       send(res,404,{error:'Not found.'});
       }

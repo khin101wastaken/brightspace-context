@@ -20,7 +20,12 @@ test('Office validation requires a matching package, not a renamed ZIP or login 
     assert.throws(()=>validateDocument(zipSync({...unzipSync(bytes),'vbaProject.bin':strToU8('macro')}),format),/not a valid/);
     assert.throws(()=>validateDocument(zipSync({...unzipSync(bytes),'[Content_Types].xml':new Uint8Array(1024*1024+1)}),format),/not a valid/);
   }
-  for(const source of ['https://example.com/lecture.pptx','https://brightspace.nyu.edu/d2l/lecture.pptx',url('pptm'),url('exe')]) assert.equal(documentFormat(source),null);
+  for(const source of ['https://example.com/lecture.pptx','https://brightspace.nyu.edu/d2l/lecture.pptx']) assert.equal(documentFormat(source),null);
+  for(const extension of ['pptm','osr','zip']) assert.equal(documentFormat(url(extension)).builtInReader,false);
+  assert.equal(documentFormat('https://brightspace.nyu.edu/content/enforced/100/Makefile').extension,null);
+  assert.throws(()=>validateDocument(Buffer.from('<!DOCTYPE html><title>Sign in</title>'),documentFormat(url('zip'))),{code:'NEEDS_LOGIN'});
+  assert.throws(()=>validateDocument(Buffer.from('<html><title>Sign in</title></html>'),documentFormat(url('html'))),{code:'NEEDS_LOGIN'});
+  assert.doesNotThrow(()=>validateDocument(Buffer.from('<html><h1>Lab instructions</h1></html>'),documentFormat(url('html'))));
 });
 
 test('existing PDF caches survive the format upgrade; replacing a topic format removes the old blob',async t=>{

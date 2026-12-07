@@ -1,6 +1,6 @@
 import {activityId,activityRequest,assignmentApiPath,assignmentAttachmentUrl,assignmentUrl} from './activity-protocol.js';
 import {cacheDocumentMetadata} from './companion-client.js';
-import {documentFormat,MAX_FILE_BYTES} from './document-formats.js';
+import {fileFormat,MAX_FILE_BYTES} from './document-formats.js';
 import {descriptionText} from './rich-text.js';
 import {sourceConfig} from './sources.js';
 import {listBrightspaceSemesters} from './brightspace-client.js';
@@ -61,8 +61,8 @@ function attachment(item) {
   const fileId=String(item?.FileId),name=typeof item?.FileName==='string'?item.FileName.trim():'';
   if(!activityId(fileId) || !name || name.length>500) return null;
   const bytes=Number.isSafeInteger(item.Size) && item.Size>=0?item.Size:null;
-  const format=documentFormat(`${base}/content/${encodeURIComponent(name.toWellFormed())}`);
-  return {fileId,name,bytes,extension:format?.extension ?? null,cacheSupported:!!format && (bytes===null || bytes<=MAX_FILE_BYTES)};
+  const format=fileFormat(name);
+  return {fileId,name,bytes,extension:format?.extension ?? null,mimeType:format?.mimeType ?? null,cacheSupported:!!format && (bytes===null || bytes<=MAX_FILE_BYTES)};
 }
 
 function linkAttachment(item,sourceUrl) {
@@ -101,7 +101,8 @@ export async function readCourseActivity(operation,args,{courseTitle,fetcher,tok
   }
   const file=attachments.find(entry=>entry.fileId===fileId);
   if(!file) throw fail('ACCESS_DENIED','This instructor attachment is not available for the selected assignment.');
-  if(!file.cacheSupported) throw fail('UNSUPPORTED_FILE','Open this attachment in Brightspace. The local reader supports PDF, DOCX and PPTX files up to 50 MB.');
+  if(file.bytes>MAX_FILE_BYTES) throw fail('TOO_LARGE','This attachment exceeds the 50 MB retrieval limit. Download it from the assignment in Brightspace.');
+  if(!file.cacheSupported) throw fail('UNSUPPORTED_FILE','Brightspace returned an invalid attachment filename. Open the assignment in Brightspace.');
   const saved=await cacheDocumentMetadata({assignmentId,courseId,courseTitle,topicId:fileId,title:file.name,modulePath:['Assignments',summary.title],sourceUrl:assignmentAttachmentUrl(courseId,assignmentId,fileId)},token,fetcher,undefined,{signal});
   return {documentId:saved.id,source:saved.source};
 }

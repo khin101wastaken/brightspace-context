@@ -1,9 +1,16 @@
-// Server-only, bounded reading of existing Office XML. No OCR or persistent text cache.
+// Server-only, bounded reading of plain text and Office XML.
 import {unzipSync,strFromU8} from 'fflate';
 import {Parser} from 'htmlparser2';
 import {textPage} from '../companion/text-page.js';
 
 const MAX_XML=4*1024*1024,MAX_TOTAL_XML=16*1024*1024,MAX_TEXT=2*1024*1024;
+export function readPlainText(bytes) {
+  if(bytes.length>MAX_TEXT)return null;
+  try {
+    const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+    return /[\x00-\x08\x0b\x0e-\x1f\x7f]/.test(text)?null:text;
+  } catch {return null;}
+}
 function xmlText(bytes,{slide=false}={}) {
   const xml=strFromU8(bytes);
   if(/<!DOCTYPE|<!ENTITY/i.test(xml))throw new Error('Document XML declarations are not supported.');

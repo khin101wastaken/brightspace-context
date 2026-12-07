@@ -11,6 +11,7 @@ import {COMPANION_URL} from '../extension/companion-client.js';
 import {LocalLibrary} from '../mcp/library.js';
 import {createMcpServer} from '../mcp/server.js';
 import {officeFixture} from './office-fixture.js';
+import {zipSync} from 'fflate';
 
 test('MCP reads course activity through the paired worker and caches only a requested instructor file',async t=>{
   const root=path.resolve('.cache/tests');
@@ -39,9 +40,11 @@ test('MCP reads course activity through the paired worker and caches only a requ
   await expectCode('list_announcements',{},'WORKER_UNAVAILABLE');
 
   const news={Id:3,Title:'Schedule update',IsPublished:true,CreatedDate:'2000-01-03T00:00:00Z',Body:{Html:'<p>The workshop moved to Friday.</p><script>private script</script>'}};
-  const assignment={Id:4,Name:'Weekly reflection',DueDate:'2099-01-09T00:00:00Z',Availability:{StartDate:'2000-01-01T00:00:00Z',EndDate:'2099-01-10T00:00:00Z'},CustomInstructions:{Html:'<p>Write a short reflection.</p>'},SubmissionFeedback:'private feedback',GradeItemId:42,Attachments:[{FileId:5,FileName:'Guide.docx',Size:2048},{FileId:6,FileName:'Data.csv',Size:64}],LinkAttachments:[{LinkName:'Course reading',Href:'https://example.org/reading'},{LinkName:'Discard this',Href:'javascript:alert(1)'}]};
+  const assignment={Id:4,Name:'Weekly reflection',DueDate:'2099-01-09T00:00:00Z',Availability:{StartDate:'2000-01-01T00:00:00Z',EndDate:'2099-01-10T00:00:00Z'},CustomInstructions:{Html:'<p>Write a short reflection.</p>'},SubmissionFeedback:'private feedback',GradeItemId:42,Attachments:[{FileId:5,FileName:'Guide.docx',Size:2048},{FileId:6,FileName:'Starter.zip'},{FileId:9,FileName:'Starter.py'},{FileId:10,FileName:'Too large.zip',Size:51*1024*1024}],LinkAttachments:[{LinkName:'Course reading',Href:'https://example.org/reading'},{LinkName:'Discard this',Href:'javascript:alert(1)'}]};
   const locked={...assignment,Id:7,Name:'Later assignment',Availability:{StartDate:'2099-01-01T00:00:00Z',StartDateAvailabilityType:0}};
   const bytes=officeFixture('docx','The file asks for 400 words.');
+  const python='print("hello from the assignment")\n';
+  const archive=Buffer.from(zipSync({'Starter.py':Buffer.from(python)}));
   const requested=[];let codeStatus=200,sessionSignedIn=true,empty=false,blockNews=false,noticeStart,noticeAbort;
   const fetcher=async(url,options={})=>{
     if(url.startsWith(COMPANION_URL)) return fetch(url.replace(COMPANION_URL,companion.url),{...options,headers:{...options.headers,Origin:origin}});
@@ -64,6 +67,8 @@ test('MCP reads course activity through the paired worker and caches only a requ
       case '/d2l/api/le/1.82/200/dropbox/folders/4': return json(assignment);
       case '/d2l/api/le/1.82/200/dropbox/folders/7': return json(locked);
       case '/d2l/api/le/1.82/200/dropbox/folders/4/attachments/5': return new Response(bytes,{headers:{'Content-Type':'application/octet-stream'}});
+      case '/d2l/api/le/1.82/200/dropbox/folders/4/attachments/6': return new Response(archive,{headers:{'Content-Type':'application/octet-stream'}});
+      case '/d2l/api/le/1.82/200/dropbox/folders/4/attachments/9': return new Response(python,{headers:{'Content-Type':'text/plain'}});
       default: assert.fail(`Unexpected Brightspace request ${parsed.pathname}`);
     }
   };
@@ -87,13 +92,13 @@ test('MCP reads course activity through the paired worker and caches only a requ
   assert.deepEqual(assignments.map(item=>item.assignmentId),['7','4']);
   const details=(await result('get_assignment',{assignmentId:'4'})).assignment;
   assert.equal(details.dueAt,assignment.DueDate);assert.equal(details.closesAt,assignment.Availability.EndDate);
-  assert.equal(details.text,'Write a short reflection.');assert.deepEqual(details.attachments.map(file=>file.cacheSupported),[true,false]);
+  assert.equal(details.text,'Write a short reflection.');assert.deepEqual(details.attachments.map(file=>file.cacheSupported),[true,true,true,false]);
   assert.deepEqual(details.links,[{title:'Course reading',url:'https://example.org/reading'}]);
   assert.equal(JSON.stringify(details).includes('private feedback'),false);
   const restricted=(await result('get_assignment',{assignmentId:'7'})).assignment;
   assert.equal(restricted.detailsAvailable,false);assert.equal(restricted.text,undefined);assert.deepEqual(restricted.attachments,[]);
   await expectCode('request_assignment_attachment',{assignmentId:'7',fileId:'5'},'ACCESS_DENIED');
-  await expectCode('request_assignment_attachment',{assignmentId:'4',fileId:'6'},'UNSUPPORTED_FILE');
+  await expectCode('request_assignment_attachment',{assignmentId:'4',fileId:'10'},'TOO_LARGE');
   assert.equal((await companion.cache.stats()).files,0);
   assert.equal(requested.some(url=>url.includes('/attachments/')),false);
 
@@ -109,6 +114,29 @@ test('MCP reads course activity through the paired worker and caches only a requ
   assert.equal(requested.filter(url=>url.includes('/attachments/')).length,1);
   assert.equal((await readdir(directory)).includes(`${saved.documentId}.docx`),false);
   assert.equal((await readFile(path.join(directory,`${saved.documentId}.docx.vault`))).includes(bytes),false);
+  const savedZip=await result('request_assignment_attachment',{assignmentId:'4',fileId:'6'});
+  assert.equal(savedZip.document.fileName,'Starter.zip');
+  assert.equal(savedZip.document.textReadingSupported,false);
+  assert.equal(savedZip.document.mimeType,'application/zip');
+  const resource=await client.readResource({uri:savedZip.document.uri});
+  assert.deepEqual(Buffer.from(resource.contents[0].blob,'base64'),archive);
+  assert.equal((await client.callTool({name:'read_document_text',arguments:{id:savedZip.documentId}})).isError,true);
+  const linkResponse=await client.callTool({name:'create_document_link',arguments:{id:savedZip.documentId}});
+  const download=await fetch(JSON.parse(linkResponse.content[0].text).downloadUrl);
+  assert.match(download.headers.get('content-disposition'),/Starter\.zip/);
+  assert.deepEqual(Buffer.from(await download.arrayBuffer()),archive);
+  const exportArgs={id:savedZip.documentId,acknowledgePlaintext:true};
+  assert.equal((await client.callTool({name:'export_document',arguments:exportArgs})).isError,true);
+  await library.request('/v1/settings',false,{method:'POST',body:{allowTemporaryExports:true}});
+  const exported=JSON.parse((await client.callTool({name:'export_document',arguments:exportArgs})).content[0].text);
+  assert.match(exported.localPath,/\.zip$/);
+  assert.deepEqual(await readFile(exported.localPath),archive);
+  await library.request('/v1/settings',false,{method:'POST',body:{allowTemporaryExports:false}});
+  await assert.rejects(readFile(exported.localPath),{code:'ENOENT'});
+  const savedPython=await result('request_assignment_attachment',{assignmentId:'4',fileId:'9'});
+  assert.equal(savedPython.document.textReadingSupported,true);
+  const source=await client.callTool({name:'read_document_text',arguments:{id:savedPython.documentId}});
+  assert.equal(JSON.parse(source.content[0].text).text,python);
   const catalogBytes=await readFile(path.join(directory,'catalog.json.vault'));
   assert.ok(catalogBytes.length>0);
   assert.equal((await call('list_assignments',{courseId:'999'})).isError,true);

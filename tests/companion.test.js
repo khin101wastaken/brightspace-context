@@ -145,7 +145,7 @@ test('HTML and oversized upstream responses never enter the cache',async t=>{
     fetch(url.replace(COMPANION_URL,app.url),{...options,headers:{...options.headers,Origin:origin}});
   const {token}=await pairCompanion('123456789a',fetcher),meta=metadata(1);
   const catalog={courseId:'100',title:'Networks',entries:[{key:'document:1',id:'1',contentType:'file',title:'PDF',sourceUrl:meta.sourceUrl}]};
-  await assert.rejects(cacheDocument(catalog,'document:1',token,fetcher),/did not return PDF/);
+  await assert.rejects(cacheDocument(catalog,'document:1',token,fetcher),{code:'NEEDS_LOGIN'});
   invalid='large';await assert.rejects(cacheDocument(catalog,'document:1',token,fetcher),/50 MB/);
   assert.equal((await app.cache.stats()).files,0);
 });
