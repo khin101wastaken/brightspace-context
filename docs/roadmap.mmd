@@ -24,12 +24,12 @@ flowchart TB
   end
   subgraph p_release["03 / Desktop beta and distribution"]
     direction LR
-    m_pilot["PLANNED<br/>Small NYU student pilot"]:::planned
+    m_pilot["DONE<br/>Published extension pilot"]:::done
     m_desktop_release["IN PROGRESS<br/>Accessible desktop release"]:::in_progress
     m_store_assets["DONE<br/>Store ZIP + public privacy policy"]:::done
     m_beta_bundle["DONE<br/>0.10.0 beta: freeze, bundle + acceptance"]:::done
     m_store_listing["DONE<br/>Chrome Web Store listing published"]:::done
-    m_store_install["NEXT<br/>Verify Chrome Web Store installation"]:::next
+    m_store_install["IN PROGRESS<br/>Clean-profile store and Hosted demo check"]:::in_progress
     m_review_demo["DONE<br/>Fictional LMS for reviewer testing"]:::done
   end
   subgraph p_expansion["04 / Course activity and macOS"]
@@ -37,6 +37,7 @@ flowchart TB
     m_announcements["DONE<br/>Read course announcements in MCP"]:::done
     m_assignments["DONE<br/>Read assignment instructions and attachments in MCP"]:::done
     m_macos["IN PROGRESS<br/>macOS companion for NYU students"]:::in_progress
+    m_paired_pilot["NEXT<br/>Signed-in Mac pilot and Windows comparison"]:::next
   end
   subgraph p_web["Deferred / Hosted course-data access"]
     direction LR
@@ -60,10 +61,10 @@ flowchart TB
   m_retrieval --> m_lifecycle
   m_retrieval --> m_controls
   m_retrieval --> m_hardening
-  m_onboarding --> m_pilot
+  m_onboarding --> m_desktop_release
   m_controls --> m_pilot
   m_controls -.-> m_account_switching
-  m_hardening --> m_pilot
+  m_hardening --> m_desktop_release
   m_pilot --> m_desktop_release
   m_desktop_release -.-> m_web_handoff
   m_web_handoff --> m_remote_bridge
@@ -85,7 +86,7 @@ flowchart TB
   m_store_assets --> m_store_listing
   m_store_listing --> m_store_install
   m_store_listing --> m_onboarding
-  m_store_install --> m_pilot
+  m_store_install --> m_desktop_release
   m_installer -.-> m_claude
   m_catalog --> m_catalog_sync
   m_retrieval --> m_catalog_sync
@@ -104,6 +105,11 @@ flowchart TB
   m_retrieval --> m_assignments
   m_announcements -.-> m_macos
   m_assignments -.-> m_macos
+  m_store_listing --> m_pilot
+  m_pilot --> m_paired_pilot
+  m_assignments --> m_paired_pilot
+  m_announcements --> m_paired_pilot
+  m_paired_pilot --> m_desktop_release
   classDef done fill:#e8f5ee,stroke:#319465,color:#164b33,stroke-width:1.5px;
   classDef in_progress fill:#e0f2fe,stroke:#0284c7,color:#075985,stroke-width:2px;
   classDef next fill:#ede9fe,stroke:#7c3aed,color:#4c1d95,stroke-width:3px;
