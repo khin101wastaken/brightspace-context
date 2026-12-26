@@ -4,13 +4,13 @@ Browse NYU Brightspace courses by semester and module, search resource titles an
 
 The Chrome extension uses the browser's existing Brightspace session. It keeps the course hierarchy locally and downloads files on demand. The publisher operates no hosted course-data service. This project is independent of NYU and D2L.
 
-[Setup and Windows download](https://brightspace-context.khin101.chatgpt.site/setup/) · [Privacy policy](https://brightspace-context.khin101.chatgpt.site/) · [Roadmap](docs/ROADMAP.md) · [Release checklist](docs/RELEASE-CHECKLIST.md)
+[Setup and desktop downloads](https://brightspace-context.khin101.chatgpt.site/setup/) · [Privacy policy](https://brightspace-context.khin101.chatgpt.site/) · [Roadmap](docs/ROADMAP.md) · [Release checklist](docs/RELEASE-CHECKLIST.md)
 
-## Current status
+## Published versions
 
-The setup page offers Windows companion **0.10.1 beta** for Windows 10 and 11 x64 and links to Chrome extension **0.10.0** in the Chrome Web Store. The companion runs in the taskbar tray and provides a dashboard, guided Codex registration, optional launch at sign-in, and cache and retrieval controls.
+The [setup guide](https://brightspace-context.khin101.chatgpt.site/setup/) links to Chrome Web Store **0.10.0 beta**, Windows x64 companion **0.10.1 beta**, and the Apple silicon **0.10.1.3 preview**. The Windows tray and Mac menu bar provide access to the companion dashboard, guided Codex registration and cache controls.
 
-The companion supports paged PDF, DOCX and PPTX reading, expiring local download links and isolated demo controls.
+These versions support paged PDF, DOCX and PPTX reading, expiring local download links and isolated demo controls. To test live course activity, additional attachment types and visual reading together, use the matching **0.10.1.4 development builds** of the companion and unpacked extension. The [release checklist](docs/RELEASE-CHECKLIST.md) tracks what still needs verification.
 
 | Capability | Status |
 | --- | --- |
@@ -38,7 +38,7 @@ Ask the connected client to find a resource, retrieve it and read the actual fil
 
 ## macOS preview
 
-The Apple silicon preview is built as a drag-to-Applications disk image with Node bundled. It runs in the menu bar and reuses the Chrome extension and Codex registration flow. See the [macOS build and test guide](docs/MACOS-INSTALLER.md).
+The Apple silicon preview for macOS 13 or later is a drag-to-Applications disk image with Node bundled. It is ad hoc signed and has not been notarized. Signed-in NYU testing on a separate Mac is still pending. It runs in the menu bar and reuses the Chrome extension and Codex registration flow. See the [macOS build and test guide](docs/MACOS-INSTALLER.md).
 
 ## Run from source
 

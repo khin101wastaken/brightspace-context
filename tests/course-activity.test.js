@@ -12,6 +12,7 @@ import {LocalLibrary} from '../mcp/library.js';
 import {createMcpServer} from '../mcp/server.js';
 import {officeFixture} from './office-fixture.js';
 import {zipSync} from 'fflate';
+import {activityTimeoutMs} from '../extension/activity-protocol.js';
 
 test('MCP reads course activity through the paired worker and caches only a requested instructor file',async t=>{
   const root=path.resolve('.cache/tests');
@@ -114,15 +115,21 @@ test('MCP reads course activity through the paired worker and caches only a requ
   assert.equal((await companion.cache.stats()).files,0);
   assert.equal(requested.some(url=>url.includes('/attachments/')),false);
 
-  t.mock.timers.enable({apis:['setTimeout']});
+  // Observe the activity deadline without advancing the HTTP client's own timers.
+  const scheduled=t.mock.method(globalThis,'setTimeout');
+  const cancelled=t.mock.method(globalThis,'clearTimeout');
   const attachmentStarted=new Promise(resolve=>{attachmentStart=resolve;});
   const pendingAttachment=await result('request_assignment_attachment',{assignmentId:'4',fileId:'5',waitSeconds:0});
   assert.ok(['queued','fetching'].includes(pendingAttachment.state));
   assert.ok(pendingAttachment.requestId);
   await attachmentStarted;
-  // Advance past the activity deadline while the separate transfer is pending.
-  t.mock.timers.tick(55000);
-  t.mock.timers.reset();
+  // Once the attachment is queued its transfer must outlive the activity deadline.
+  const deadlines=scheduled.mock.calls.filter(call=>call.arguments[1]===activityTimeoutMs);
+  assert.equal(deadlines.length,1);
+  assert.ok(cancelled.mock.calls.some(call=>call.arguments[0]===deadlines[0].result),
+    'the activity deadline must be cleared while the attachment is still downloading');
+  scheduled.mock.restore();
+  cancelled.mock.restore();
   assert.equal((await companion.requests.get(pendingAttachment.requestId)).state,'fetching');
   assignment.Attachments.push({FileId:11,FileName:'Removed.py'});
   const removed=await result('request_assignment_attachment',{assignmentId:'4',fileId:'11',waitSeconds:0});

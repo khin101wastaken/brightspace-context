@@ -6,6 +6,7 @@ on:
     branches: [main, 'codex/**']
     paths:
       - '.github/workflows/macos-installer.yml'
+      - '.gitattributes'
       - 'companion/**'
       - 'extension/**'
       - 'mcp/**'
@@ -13,6 +14,7 @@ on:
       - 'scripts/build-macos.js'
       - 'scripts/build-common.js'
       - 'scripts/build-windows.js'
+      - 'scripts/smoke-images.js'
       - 'scripts/smoke-macos.js'
       - 'scripts/smoke-macos-browser.js'
       - 'tests/pdf-fixture.js'

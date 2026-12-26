@@ -2,7 +2,7 @@
   "$schema": "./roadmap.schema.json",
   "schemaVersion": 1,
   "title": "Brightspace Context - Development Roadmap",
-  "scope": "The unlisted Chrome extension 0.10.0 beta and Windows companion 0.10.1 beta are available from the public setup guide. The companion adds encrypted file retrieval and reading in Codex, tray controls and guided setup. The publisher reports successful runs on two additional Windows computers. Read-only announcements and assignments passed signed-in NYU testing in the local Windows beta. The Apple silicon macOS companion is in development. Grades are outside this scope. Calendar, Linux and additional schools remain later work.",
+  "scope": "The setup guide offers Chrome 0.10.0 beta, Windows 0.10.1 beta and an Apple silicon 0.10.1.3 preview. The 0.10.1.4 development builds add broader file retrieval and visual reading of PDF pages and slides. Read-only announcements and assignments passed signed-in NYU testing on Windows. A signed-in Mac pilot and installation from the store in a clean profile remain open. Grades are outside scope. Calendar, Linux and additional schools remain later work.",
   "phases": [
     {
       "id": "core",
@@ -221,6 +221,10 @@
         "On a separate Mac, a new user can install the companion, pair Chrome, connect Codex and read an uncached NYU file.",
         "The menu bar opens the dashboard and setup guide, can show and copy the pairing code, and supports quitting the companion. The startup popup can be dismissed and remains readable during keyboard or pointer interaction.",
         "Restart preserves pairing and encrypted cache access."
+      ],
+      "evidence": [
+        "The [public setup guide](https://brightspace-context.khin101.chatgpt.site/setup/) offers the ad hoc signed 0.10.1.3 preview for Apple silicon.",
+        "The [0.10.1.4 Mac workflow](https://github.com/khin101wastaken/brightspace-context/actions/runs/51882035555) verified a temporary Keychain, restart, menu bar process, packaged image readers and retrieval in Chromium using fictional courses. Signed-in NYU testing remains pending."
       ]
     },
     {
@@ -298,7 +302,8 @@
       "evidence": [
         "80 local tests passed, including full PPTX and DOCX browser-worker/MCP flows.",
         "The final Windows payload passed PDF/PPTX/DOCX handoff checks using its bundled runtime.",
-        "The real Adolescence and Peers Fall 26 CC deck is recognized as a supported PPTX. The user separately confirmed live PPTX reading on November 6; the acceptance report did not name the tested deck."
+        "The real Adolescence and Peers Fall 26 CC deck is recognized as a supported PPTX. The user separately confirmed live PPTX reading on November 6; the acceptance report did not name the tested deck.",
+        "The development build can also transfer other originals up to 50 MiB. The Windows test suite exercises ZIP, Python and notebook files, including access checks and exact original bytes."
       ]
     },
     {
@@ -399,7 +404,8 @@
       "evidence": [
         "Live desktop PDF text reading is confirmed through the actual connector, including complete continuation across two responses.",
         "A real DOCX syllabus was read through the connector and installed-runtime checks; its original checksum and grading text were verified.",
-        "November 6, 2026: user confirmed that live PPTX reading works. The tested deck title was not specified; this does not claim the named example deck, Claude or every desktop client was tested."
+        "November 6, 2026: user confirmed that live PPTX reading works. The tested deck title was not specified; this does not claim the named example deck, Claude or every desktop client was tested.",
+        "Packaged tests render a PDF page and a PowerPoint slide to PNG in memory. A real signed-in Mac pilot is still needed."
       ]
     },
     {
@@ -460,7 +466,8 @@
         "Hosted demo opens, syncs, searches and downloads from the store-installed extension without the companion."
       ],
       "evidence": [
-        "Hosted demo passed with the final extracted extension ZIP. A clean install and demo run using the actual store listing remain pending."
+        "Hosted demo passed with the final extracted extension ZIP. A clean install and demo run using the actual store listing remain pending.",
+        "The 0.10.1.4 development ZIP passed the same hosted demo test in a fresh Chromium profile without pairing."
       ]
     },
     {

@@ -37,12 +37,17 @@ async function fixture(t,extension='pdf',original) {
     return fetch(url.replace(COMPANION_URL,app.url),{...options,headers:{...options.headers,Origin:origin}});
   };
   class ChromeSocket extends WebSocket {constructor(url){super(url,{origin});}}
-  const worker=createRetrievalWorker({getSettings:async()=>({enabled,token:pairing.token}),fetcher,Socket:ChromeSocket,url:app.url.replace('http:','ws:')+'/v1/worker',heartbeatMs:1000});
+  const connected=Promise.withResolvers();
+  const worker=createRetrievalWorker({getSettings:async()=>({enabled,token:pairing.token}),fetcher,Socket:ChromeSocket,
+    url:app.url.replace('http:','ws:')+'/v1/worker',heartbeatMs:1000,
+    report:({state})=>{if(state==='connected')connected.resolve();}});
+  // connect() starts a socket. Only the ready reply confirms its capabilities.
+  const connectWorker=async()=>{await worker.connect();await connected.promise;};
   const client=new Client({name:'retrieval-test',version:'1.0.0'});
   t.after(async()=>{worker.stop();await client.close();await app.close();});
   await client.connect(new StdioClientTransport({command:process.execPath,args:[path.resolve('mcp/start.js')],env:{BRIGHTSPACE_CACHE_DIR:directory,BRIGHTSPACE_COMPANION_PORT:String(app.server.address().port)},stderr:'pipe'}));
   const call=async(name,args)=>{const result=await client.callTool({name,arguments:args});if(result.isError) throw new Error(result.content[0].text);return JSON.parse(result.content[0].text);};
-  return {app,fetcher,worker,client,call,directory,headers,pairing,fileBytes,format,upstream:()=>upstream,setLogin:value=>login=value,setEnabled:value=>enabled=value};
+  return {app,fetcher,worker,connectWorker,client,call,directory,headers,pairing,fileBytes,format,upstream:()=>upstream,setLogin:value=>login=value,setEnabled:value=>enabled=value};
 }
 
 test('PPTX and DOCX traverse the real worker, cache and MCP with correct extensions, MIME types and repeat hits',async t=>{
@@ -70,7 +75,7 @@ test('An uncached notebook can be read as source text through MCP without execut
   assert.equal(catalog.entries[0].cacheSupported,true);
   assert.equal(catalog.entries[0].extension,'ipynb');
   const pending=await f.call('request_document',{courseId:'200',key:'document:20',waitSeconds:0});
-  await f.worker.connect();
+  await f.connectWorker();
   const ready=await f.call('get_document_request',{requestId:pending.requestId,waitSeconds:5});
   assert.equal(ready.state,'ready');
   assert.equal(ready.document.fileName,'gratitude.ipynb');
@@ -193,7 +198,7 @@ test('Legacy workers leave generic files queued, report the upgrade and still al
   assert.equal(claim.status,200);
   assert.equal((await claim.json()).job,null);
   old.close();
-  await f.worker.connect();
+  await f.connectWorker();
   const ready=await f.call('get_document_request',{requestId:pending.requestId,waitSeconds:5});
   assert.equal(ready.state,'ready');
   f.worker.stop();

@@ -1,3 +1,6 @@
+# Keep Prettier and the packaged Chrome sources identical across checkouts.
+extension/* text=auto eol=lf
+
 # Original demo documents must retain exact bytes and PDF cross-reference offsets.
 *.pdf binary
 *.pptx binary
