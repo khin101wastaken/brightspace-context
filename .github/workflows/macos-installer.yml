@@ -23,7 +23,7 @@ permissions:
   contents: read
 jobs:
   preview:
-    runs-on: macos-15
+    runs-on: avrea-macos-26-8-vcpu
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
