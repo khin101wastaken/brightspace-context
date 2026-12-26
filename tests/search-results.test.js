@@ -4,6 +4,7 @@ import {searchOutline} from '../extension/course-api.js';
 import {appendHighlightedText,appendHighlightedPassages,searchTermPattern} from '../extension/search-highlight.js';
 import {PRODUCT_LINKS,PRODUCT_VERSION,wireProductLinks} from '../extension/product-links.js';
 import {readFile} from 'node:fs/promises';
+import {LocalLibrary} from '../mcp/library.js';
 
 const module=(id,title,parentKey=null,description='')=>({key:`module:${id}`,kind:'module',title,parentKey,description});
 const file=(id,title,parentKey)=>({key:`document:${id}`,kind:'document',title,parentKey,description:''});
@@ -121,6 +122,27 @@ test('words from different schedule entries cannot create a false notes match or
   assert.equal(result.entries.length,0);assert.equal(result.noteMatches.size,0);assert.equal(result.expandedModules.size,0);
 });
 
+test('Chrome and MCP agree on direct passages, word boundaries and original filenames',async()=>{
+  const schedule=module(1,'Schedule',null,'Algorithms II\nMedical Ethics I');
+  const notebook={...file(2,'Notebook','module:1'),contentType:'file',sourceUrl:'https://brightspace.nyu.edu/content/200/activity.ipynb'};
+  const entries=[schedule,notebook];
+  const library=new LocalLibrary('.');
+  library.request=async endpoint=>endpoint==='/v1/catalog'?{semesters:[{semesterId:'1',title:'Fall',courses:[{courseId:'200',title:'Course',entries}]}]}:{documents:[]};
+  const check=async(query,expected)=>{
+    const browser=searchOutline(entries,query),companion=await library.searchCatalog({query});
+    assert.deepEqual([...browser.matches],expected,`Chrome: ${query}`);
+    assert.deepEqual(companion.entries.map(e=>e.key),expected,`MCP: ${query}`);
+  };
+  await check('medical ethics II',[]);
+  schedule.description+='\nMedical Ethics II';
+  await check('medical ethics II',['module:1']);
+  await check('medical ethi',['module:1']);
+  await check('I ',['module:1']);
+  await check('notebook',['document:2']);
+  await check('activity.ipynb',['document:2']);
+  assert.equal(searchOutline(entries,'activity.ipynb').filenameMatches.has('document:2'),true);
+});
+
 test('passage highlighting preserves newlines and unsafe text while requiring all terms in the same passage',()=>{
   const text='Café readings only\r\n\r\nContext only\r\nCafé context <img src=x onerror=alert(1)>';
   const document={createTextNode:text=>({textContent:text}),createElement:tag=>element(document,tag)},target=element(document,'p');
@@ -131,7 +153,7 @@ test('passage highlighting preserves newlines and unsafe text while requiring al
   const plain=element(document,'p');appendHighlightedPassages(plain,text,[]);assert.equal(plain.textContent,text);assert.equal(plain.children.length,1);
 });
 
-test('extension help links use the published site, a version-matched download, and the approved support contact',async()=>{
+test('extension help links use the published setup page and the approved support contact',async()=>{
   const manifest=JSON.parse(await readFile(new URL('../extension/manifest.json',import.meta.url),'utf8'));
   assert.equal(manifest.version,PRODUCT_VERSION);
   const anchors=Object.keys(PRODUCT_LINKS).map(productLink=>({dataset:{productLink}}));
@@ -140,7 +162,7 @@ test('extension help links use the published site, a version-matched download, a
   assert.equal(anchors[0].target,'_blank');assert.match(anchors[0].rel,/noopener/);
   assert.equal(PRODUCT_LINKS.setup,'https://brightspace-context.khin101.chatgpt.site/setup/');
   assert.equal(PRODUCT_LINKS.github,'https://github.com/khin101wastaken/brightspace-context');
-  assert.ok(PRODUCT_LINKS.download.endsWith(`BrightspaceContext-${manifest.version}-windows-x64-setup.exe`));
+  assert.equal(PRODUCT_LINKS.download,'https://brightspace-context.khin101.chatgpt.site/setup/');
   assert.match(PRODUCT_LINKS.support,/^mailto:khinaungwrk@gmail\.com\?/);
   for(const name of ['popup.html','resources.html']) {
     const html=await readFile(new URL('../extension/'+name,import.meta.url),'utf8');

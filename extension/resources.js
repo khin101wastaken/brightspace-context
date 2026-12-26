@@ -15,7 +15,6 @@ import {appendHighlightedText,appendHighlightedPassages} from './search-highligh
 import {wireProductLinks} from './product-links.js';
 import {readCourseOutline} from './brightspace-client.js';
 import {downloadableFile,resourceTypeLabel} from './file-downloads.js';
-import {documentFormat} from './document-formats.js';
 import {enhanceSemesterPicker} from './semester-picker.js';
 import {animateDisclosure} from './ui-motion.js';
 import {createSyncStatus} from './sync-progress.js';
@@ -206,7 +205,16 @@ function render(catalog) {
         }
       } else {
         const row=document.createElement('div');row.className='file-row';
-        const label=document.createElement('div'); label.className='file-label';if(search.deepestMatches.has(e.key)) label.classList.add('search-match');label.append(kind,a);row.append(label);content.append(row);
+        const label=document.createElement('div'); label.className='file-label';if(search.deepestMatches.has(e.key)) label.classList.add('search-match');
+        label.append(kind);
+        const matchedFilename=search.filenameMatches.has(e.key)?downloadableFile({...e,locked:false},{provider})?.name:null;
+        if(matchedFilename) {
+          const names=document.createElement('div'),filename=document.createElement('small');
+          filename.setAttribute('aria-label','Original filename');
+          appendHighlightedText(filename,matchedFilename,search.terms,highlightOptions);
+          names.append(a,document.createElement('br'),filename);label.append(names);
+        } else label.append(a);
+        row.append(label);content.append(row);
         const file=downloadableFile(e,{provider});
         if(file) {
           const controls=document.createElement('div');controls.className='file-controls';
@@ -241,7 +249,7 @@ function render(catalog) {
           saveAs.setAttribute('aria-label',`Choose save location for ${e.title}`);
           saveAs.addEventListener('click',()=>startDownload(true));
           controls.append(button,saveAs,note,details);row.append(controls);
-          if(!hosted && showCacheControls && documentFormat(file.url,{provider})) {
+          if(!hosted && showCacheControls) {
             const cache=document.createElement('button');cache.className='cache-document';cache.dataset.cacheKey=e.key;
             cache.title=`Cache ${e.title} locally`;cache.setAttribute('aria-label',cache.title);
             const cacheNote=document.createElement('span');cacheNote.className='cache-status';cacheNote.setAttribute('role','status');

@@ -1,10 +1,10 @@
 import {deflateSync} from 'node:zlib';
 
 // A real xref table and compressed binary streams catch unsafe text/base64 handoffs.
-export function pdfFixture(pages=['Synthetic course material']) {
+export function pdfFixture(pages=['Synthetic course material'],drawings=[]) {
   const font=3+pages.length*2,objects=[null,Buffer.from('<< /Type /Catalog /Pages 2 0 R >>'),Buffer.from(`<< /Type /Pages /Kids [${pages.map((_,i)=>`${3+i*2} 0 R`).join(' ')}] /Count ${pages.length} >>`)];
   for(let i=0;i<pages.length;i++) {
-    const text=pages[i].replace(/[\\()]/g,'\\$&'),stream=deflateSync(Buffer.from(`BT /F1 12 Tf 72 720 Td (${text}) Tj ET`));
+    const text=pages[i].replace(/[\\()]/g,'\\$&'),stream=deflateSync(Buffer.from(`BT /F1 12 Tf 72 720 Td (${text}) Tj ET\n${drawings[i] || ''}`));
     objects.push(Buffer.from(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${font} 0 R >> >> /Contents ${4+i*2} 0 R >>`));
     objects.push(Buffer.concat([Buffer.from(`<< /Length ${stream.length} /Filter /FlateDecode >>\nstream\n`),stream,Buffer.from('\nendstream')]));
   }

@@ -1,3 +1,4 @@
+import {smokeImage} from './smoke-images.js';
 import {readFile,mkdir,mkdtemp,rm} from 'node:fs/promises';
 import {spawn,execFileSync} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
@@ -146,7 +147,7 @@ export async function smokeWindows(payload) {
     await request(`/v1/cache/uploads/${lookup.uploadId}`,bytes,'PUT',token);
     const office=[];
     for(const [index,extension] of ['pptx','docx'].entries()) {
-      const original=officeFixture(extension),sourceUrl=`https://brightspace.nyu.edu/content/enforced/100/smoke.${extension}`;
+      const original=extension==='pptx'?await readFile(path.join(payload,'app/companion/demo-assets/fair-experiment.pptx')):officeFixture(extension),sourceUrl=`https://brightspace.nyu.edu/content/enforced/100/smoke.${extension}`;
       const lookup=await request('/v1/cache/lookup',{courseId:'100',topicId:String(index+3),title:`Installer ${extension} fixture`,courseTitle:'Synthetic test course',modulePath:['Week 1'],sourceUrl,lastModifiedAt:null},'POST',token);
       const saved=await request(`/v1/cache/uploads/${lookup.uploadId}`,original,'PUT',token);
       office.push({id:saved.id,original,format:documentFormat(sourceUrl)});
@@ -200,6 +201,12 @@ export async function smokeWindows(payload) {
     const prepared=await client.callTool({name:'get_cached_document',arguments:{id:pdf.id}});
     const resource=await client.readResource({uri:prepared.content[1].uri});
     assert.deepEqual(Buffer.from(resource.contents[0].blob,'base64'),bytes);
+    if(manifest.files.some(file=>file.path==='app/companion/document-image.js')) {
+      assert.ok(tools.tools.some(tool=>tool.name==='read_document_image'));
+      await smokeImage(client,pdf.id,'page');
+      await smokeImage(client,office.find(entry=>entry.format.extension==='pptx').id,'slide');
+      console.log('PASS: packaged MCP returned both PDF and PowerPoint images.');
+    }
     const hasTextReader=tools.tools.some(tool=>tool.name==='read_document_text');
     const [major,minor]=manifest.version.split('.').map(Number);
     if (major>0 || minor>=10) {

@@ -16,6 +16,14 @@ The builder checks the downloaded Node runtime against the pinned SHA-256, compi
 
 The smoke test mounts the image, copies the app to a temporary location containing spaces, checks signatures, then starts the bundled companion and MCP server. It uses a temporary Keychain, cache and Codex config. It verifies encryption, pairing, startup and shutdown, restart persistence and PDF text reading using fictional data. For the pilot, also check on a separate Mac that Finder installation and opening work, the panel looks right in both appearances, Chrome can pair, and Codex can read an uncached NYU file. Test the oldest macOS version you intend to advertise.
 
+## Signed-in physical Mac acceptance
+
+Status: pending. On a physical Apple silicon Mac, install the candidate DMG through Finder, sign into NYU Brightspace in Chrome, pair the extension, and connect Codex. Verify an uncached PDF, notebook and ZIP attachment by retrieving their original bytes. Confirm the notebook is read without executing cells. Record the macOS version, extension and companion versions, source commit, artifact checksum and results without recording course content or pairing codes. Check an upgrade against an existing encrypted cache and test the supported older worker separately.
+
+## Paired desktop builds
+
+Run the **Paired desktop release preparation** workflow from a clean commit to build both installers and prepare a setup-page artifact. The workflow verifies the source commit, independent extension and companion versions, runtime metadata and artifact checksums. It does not publish the files. Local dirty builds remain available for testing and cannot be prepared as public downloads.
+
 ## Try the app
 
 1. Open the disk image, drag **Brightspace Context** to **Applications**, and open the installed copy.

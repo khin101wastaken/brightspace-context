@@ -1,6 +1,7 @@
 name: macOS installer preview
 on:
   workflow_dispatch:
+  workflow_call:
   push:
     branches: [main, 'codex/**']
     paths:
@@ -10,6 +11,7 @@ on:
       - 'mcp/**'
       - 'packaging/macos/**'
       - 'scripts/build-macos.js'
+      - 'scripts/build-common.js'
       - 'scripts/build-windows.js'
       - 'scripts/smoke-macos.js'
       - 'scripts/smoke-macos-browser.js'
@@ -41,4 +43,5 @@ jobs:
           path: |
             dist/*-macos-arm64.dmg
             dist/*-macos-arm64.dmg.sha256
+            dist/latest-macos-build.json
           if-no-files-found: error

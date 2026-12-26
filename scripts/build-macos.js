@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {COMPANION_VERSION} from '../companion/version.js';
-import {PAYLOAD_SOURCES,verifyChecksum} from './build-windows.js';
+import {validExtensionVersion,PAYLOAD_SOURCES,verifyChecksum,sourceMetadata,assertSourceUnchanged} from './build-common.js';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const source=path.join(root,'packaging/macos');
@@ -38,9 +38,12 @@ async function runtimeArchive(config,directory) {
 
 export async function buildMac() {
   if(process.platform!=='darwin' || process.arch!=='arm64') throw new Error('Run this builder natively on an Apple silicon Mac with Xcode command line tools.');
+  const provenance=sourceMetadata();
   const npm=process.env.npm_execpath;
   if(!npm || !path.isAbsolute(npm)) throw new Error('Run this builder using npm run build:macos.');
   const version=COMPANION_VERSION,{release,build}=bundleVersions(version);
+  const {version:extensionVersion}=JSON.parse(await readFile(path.join(root,'extension/manifest.json'),'utf8'));
+  if(!validExtensionVersion(extensionVersion)) throw new Error('Invalid extension version.');
   const config=JSON.parse(await readFile(path.join(source,'build-config.json'),'utf8'));
   const identity=process.env.BRIGHTSPACE_MAC_SIGN_IDENTITY || '-',profile=process.env.BRIGHTSPACE_MAC_NOTARY_PROFILE;
   if(profile && identity==='-') throw new Error('Notarization requires a Developer ID Application signing identity.');
@@ -60,6 +63,7 @@ export async function buildMac() {
 
   const plist=(await readFile(path.join(source,'Info.plist'),'utf8')).replace('@RELEASE_VERSION@',release).replace('@BUILD_VERSION@',build).replace('@DISPLAY_VERSION@',version);
   await writeFile(path.join(contents,'Info.plist'),plist);
+  await writeFile(path.join(resources,'BUILD.json'),JSON.stringify({version,extensionVersion,platform:'macos-arm64',...provenance,nodeVersion:config.nodeVersion,nodeArchiveSha256:config.nodeSha256},null,2)+'\n');
   await cp(path.join(source,'SETUP.html'),path.join(resources,'SETUP.html'));
   run('/usr/bin/plutil',['-lint',path.join(contents,'Info.plist')]);
 
@@ -96,8 +100,9 @@ export async function buildMac() {
     run('/usr/bin/xcrun',['stapler','validate',artifact]);
   }
   const sha256=createHash('sha256').update(await readFile(artifact)).digest('hex');
+  assertSourceUnchanged(provenance);
   await writeFile(artifact+'.sha256',`${sha256}  ${path.basename(artifact)}\n`);
-  await writeFile(path.join(dist,'latest-macos-build.json'),JSON.stringify({version,platform:'macos-arm64',nodeVersion:config.nodeVersion,artifact,bundle,sha256,developerId:identity!=='-',notarized:!!profile},null,2)+'\n');
+  await writeFile(path.join(dist,'latest-macos-build.json'),JSON.stringify({version,extensionVersion,platform:'macos-arm64',...provenance,nodeVersion:config.nodeVersion,nodeArchiveSha256:config.nodeSha256,artifact,artifactName:path.basename(artifact),bundle,sha256,developerId:identity!=='-',notarized:!!profile},null,2)+'\n');
   console.log(`macOS image: ${artifact}\nSHA-256: ${sha256}\nApp bundle: ${bundle}`);
 }
 

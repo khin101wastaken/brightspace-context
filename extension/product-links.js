@@ -1,8 +1,8 @@
-export const PRODUCT_VERSION='0.10.0';
+export const PRODUCT_VERSION='0.10.1.4';
 const website='https://brightspace-context.khin101.chatgpt.site';
 export const PRODUCT_LINKS=Object.freeze({
   setup:`${website}/setup/`,
-  download:`${website}/downloads/BrightspaceContext-${PRODUCT_VERSION}-windows-x64-setup.exe`,
+  download:`${website}/setup/`,
   privacy:website+'/',
   github:'https://github.com/khin101wastaken/brightspace-context',
   support:`mailto:khinaungwrk@gmail.com?subject=${encodeURIComponent(`Brightspace Context ${PRODUCT_VERSION} support`)}`,

@@ -1,3 +1,4 @@
+import {acceptsFile,queuedAttachments,workerCapabilities} from '../extension/retrieval-protocol.js';
 import {WebSocketServer,WebSocket} from 'ws';
 import {randomUUID,timingSafeEqual} from 'node:crypto';
 import {safeLogger} from './logging.js';
@@ -9,7 +10,9 @@ export function createWorkerChannel(server,{getClient,isReady,log=()=>{}}) {
   const matches=(a,b)=>typeof a==='string' && typeof b==='string' && a.length===b.length && timingSafeEqual(Buffer.from(a),Buffer.from(b));
   const valid=entry=>entry.authenticated && entry.origin===getClient()?.origin && matches(entry.token,getClient()?.token);
   const activityUnavailable={code:'WORKER_UNAVAILABLE',error:'Start the companion, update or reload the Chrome extension, and enable automatic retrieval before trying again.'};
-  const activityWorker=(ws,entry)=>entry.courseActivity && entry.provider==='nyu' && valid(entry) && ws.readyState===WebSocket.OPEN && Date.now()-entry.lastSeen<45000;
+  const available=(ws,entry,provider)=>entry.provider===provider && valid(entry) && ws.readyState===WebSocket.OPEN && Date.now()-entry.lastSeen<45000;
+  const online=provider=>[...sessions].filter(([ws,entry])=>available(ws,entry,provider)).map(([,entry])=>entry);
+  const activityWorker=(ws,entry)=>entry.courseActivity && available(ws,entry,'nyu');
   server.on('upgrade',(req,socket,head)=>{
     if(!['/v1/worker','/demo-api/v1/worker'].includes(req.url) || req.headers.host!==`127.0.0.1:${server.address()?.port}` || req.headers.origin!==getClient()?.origin || !getClient() || !isReady() || wss.clients.size>=8) {socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');return;}
     wss.handleUpgrade(req,socket,head,ws=>{
@@ -24,7 +27,8 @@ export function createWorkerChannel(server,{getClient,isReady,log=()=>{}}) {
           if(!entry.authenticated) {
             if(message.type!=='authenticate' || !matches(message.token,getClient()?.token)) {ws.close(1008,'Unauthorized');return;}
             const capabilities=Array.isArray(message.capabilities)?message.capabilities:[];
-            Object.assign(entry,{authenticated:true,token:message.token,lastSeen:Date.now(),catalogSync:capabilities.includes('catalog-sync'),courseActivity:capabilities.includes(activityCapability)});clearTimeout(authTimer);
+            const features=workerCapabilities({catalogSync:true,courseActivity:entry.provider==='nyu'}).filter(name=>capabilities.includes(name));
+            Object.assign(entry,{authenticated:true,features,token:message.token,lastSeen:Date.now(),catalogSync:capabilities.includes('catalog-sync'),courseActivity:capabilities.includes(activityCapability)});clearTimeout(authTimer);
             emit('worker.connected',{provider:entry.provider,origin:entry.origin});
             ws.send(JSON.stringify({type:'ready'}));return;
           }
@@ -43,7 +47,9 @@ export function createWorkerChannel(server,{getClient,isReady,log=()=>{}}) {
   return {
     readActivity(operation,args,courseTitle,signal) {
       const eligible=[...sessions].filter(([ws,entry])=>activityWorker(ws,entry));
-      if(!eligible.length) return activityUnavailable;
+      if(!eligible.length) return online('nyu').length
+        ? {code:'UPDATE_EXTENSION',error:'Update the paired Chrome extension to read live course activity.'}
+        : activityUnavailable;
       const worker=eligible.find(([,entry])=>!entry.activity);
       if(!worker) return {code:'BUSY',error:'The browser is reading another course activity. Try again in a moment.'};
       const [ws,entry]=worker,id=randomUUID();
@@ -57,13 +63,26 @@ export function createWorkerChannel(server,{getClient,isReady,log=()=>{}}) {
         entry.activity={id,complete};
         signal.addEventListener('abort',cancel,{once:true});
         if(signal.aborted) {cancel();return;}
-        ws.send(JSON.stringify({type:'course-activity',requestId:id,operation,args,courseTitle}),error=>{
+        const prepareOnly=operation==='request_assignment_attachment' && entry.features.includes(queuedAttachments);
+        ws.send(JSON.stringify({type:'course-activity',requestId:id,operation,args,courseTitle,prepareOnly}),error=>{
           if(error && entry.activity?.id===id) complete(activityUnavailable);
         });
       });
     },
-    connected:(provider='nyu')=>[...sessions.values()].some(entry=>entry.provider===provider && valid(entry) && Date.now()-entry.lastSeen<45000),
-    catalogSyncConnected:(provider='nyu')=>[...sessions.values()].some(entry=>entry.provider===provider && valid(entry) && entry.catalogSync && Date.now()-entry.lastSeen<45000),
+    connected:(provider='nyu')=>online(provider).length>0,
+    catalogSyncConnected:(provider='nyu')=>online(provider).some(entry=>entry.catalogSync),
+    fileSupport(metadata,provider='nyu') {
+      const workers=online(provider);
+      if(!workers.length) return 'offline';
+      return workers.some(entry=>acceptsFile(entry.features,metadata))?'supported':'unsupported';
+    },
+    capabilities(provider='nyu') {
+      const workers=online(provider);
+      return {
+        capabilities:workerCapabilities({catalogSync:true,courseActivity:provider==='nyu'}),
+        workerCapabilities:workers.length?[...new Set(workers.flatMap(entry=>entry.features))]:null,
+      };
+    },
     notify:(provider='nyu')=>{for(const [ws,entry] of sessions) if(entry.provider===provider && valid(entry) && ws.readyState===WebSocket.OPEN) ws.send(JSON.stringify({type:'work-available'}));},
     close:()=>{clearInterval(heartbeat);for(const ws of wss.clients) ws.terminate();wss.close();},
   };

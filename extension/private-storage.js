@@ -8,7 +8,11 @@ const decode=value=>Uint8Array.from(atob(value),c=>c.charCodeAt(0));
 // Large catalogs must not use a spread over their whole ciphertext.
 function base64(bytes){let result='';for(let i=0;i<bytes.length;i+=16384)result+=String.fromCharCode(...bytes.subarray(i,i+16384));return btoa(result);}
 export function createPrivateStorage({local,session,changed,fetcher=(...args)=>fetch(...args),crypto=globalThis.crypto}={}) {
-  let unlocking=null,writes=Promise.resolve(),lastError=null;
+  let unlocking=null,writes=Promise.resolve(),lastError=null,migratedCredential=null;
+  changed?.addListener((changes,area)=>{
+    if((area==='local' && Object.entries(changes).some(([name,change])=>sensitive(name) && change.newValue!==undefined && !encrypted(change.newValue))) ||
+      (area==='session' && Object.entries(changes).some(([name,change])=>name.startsWith(PREFIX) && change.newValue!==undefined))) migratedCredential=null;
+  });
   const key=async state=>crypto.subtle.importKey('raw',decode(state.storageKey),'AES-GCM',false,['encrypt','decrypt']);
   async function encrypt(name,value,state){
     const iv=crypto.getRandomValues(new Uint8Array(12)),bytes=new TextEncoder().encode(JSON.stringify(value));
@@ -24,7 +28,9 @@ export function createPrivateStorage({local,session,changed,fetcher=(...args)=>f
   async function migrate(state){
     const raw=await local.get(null),memory=await session.get(null),updates={},retire=[];
     for(const [name,value] of Object.entries(raw))if(sensitive(name)) {
-      if(encrypted(value)){await decrypt(name,value,state);continue;}
+      // Existing ciphertext is authenticated when that item is read. Migration
+      // only needs to verify the plaintext it is replacing.
+      if(encrypted(value))continue;
       updates[name]=await encrypt(name,value,state);
     }
     for(const [name,value] of Object.entries(memory))if(name.startsWith(PREFIX) && sensitive(name.slice(PREFIX.length))) {
@@ -44,7 +50,7 @@ export function createPrivateStorage({local,session,changed,fetcher=(...args)=>f
     // bearer is replaced. AES keys and live bearers are session-memory only.
     if((await local.get('companionPairing')).companionPairing?.credential!==result.credential)await local.set({companionPairing:{credential:result.credential}});
     await session.set({[SESSION]:state});
-    await migrate(state);lastError=null;return state;
+    await migrate(state);migratedCredential=state.credential;lastError=null;return state;
   }
   async function unlock(){
     const pairing=(await local.get('companionPairing')).companionPairing;
@@ -53,9 +59,10 @@ export function createPrivateStorage({local,session,changed,fetcher=(...args)=>f
     if(unlocking)return unlocking;
     unlocking=(async()=>{try{
       if(state?.credential===pairing.credential && state?.storageKey && state?.token){
+        if(migratedCredential===state.credential)return state;
         const raw=await local.get(null),memory=await session.get(null);
         if(Object.entries(raw).some(([name,value])=>sensitive(name)&&!encrypted(value)) || Object.keys(memory).some(name=>name.startsWith(PREFIX)))await migrate(state);
-        lastError=null;return state;
+        migratedCredential=state.credential;lastError=null;return state;
       }
       return await accept(await resumeCompanion(pairing,fetcher));
     }catch(error){lastError=error;return null;}})();
@@ -66,16 +73,26 @@ export function createPrivateStorage({local,session,changed,fetcher=(...args)=>f
     return {state:legacy?'migration_pending':state?'protected':raw.companionPairing?'locked':'session_only',message:legacy?'Start the updated companion to encrypt previously saved browser data. Original data is retained until migration verifies.':state?'Saved catalogs are encrypted; decrypted working data stays in browser session memory.':raw.companionPairing?'Start the companion to unlock saved catalogs after a browser restart.':'Without a paired companion, course data stays in this browser session and is not saved across browser restarts.',...(lastError?{error:lastError.message}:{})};
   }
   const api={
+    async getKeys(){
+      await writes;
+      const [raw,memory]=await Promise.all([local.get(null),session.get(null)]);
+      return [...new Set([...Object.keys(raw).filter(name=>name!==SESSION),...Object.keys(memory).filter(name=>name.startsWith(PREFIX)).map(name=>name.slice(PREFIX.length)),'storageProtection'])];
+    },
     async get(keys){
-      await writes;const state=await unlock(),raw=await local.get(null),memory=await session.get(null),all={...raw};
-      const requested=keys==null?null:new Set(typeof keys==='string'?[keys]:Array.isArray(keys)?keys:Object.keys(keys));
+      await writes;const state=await unlock();
+      const names=keys==null?null:typeof keys==='string'?[keys]:Array.isArray(keys)?keys:Object.keys(keys);
+      const needsProtection=!names || names.includes('storageProtection');
+      const [raw,memory]=await Promise.all([
+        local.get(needsProtection?null:names.filter(name=>name!==SESSION && name!=='storageProtection')),
+        session.get(names?names.filter(name=>name!==SESSION).map(name=>PREFIX+name):null),
+      ]);
+      const all={...raw};
       delete all[SESSION];
-      for(const [name,value] of Object.entries(raw))if(sensitive(name) && (!requested || requested.has(name))) {const item=await decrypt(name,value,state);if(item===undefined)delete all[name];else all[name]=item;}
-      for(const [name,value] of Object.entries(memory))if(name.startsWith(PREFIX))all[name.slice(PREFIX.length)]=value;
+      for(const [name,value] of Object.entries(raw))if(sensitive(name) && (!names || names.includes(name))) {const item=await decrypt(name,value,state);if(item===undefined)delete all[name];else all[name]=item;}
+      for(const [name,value] of Object.entries(memory))if(name.startsWith(PREFIX) && value!==undefined)all[name.slice(PREFIX.length)]=value;
       if(raw.companionPairing)all.companionPairing=state?{token:state.token,paired:true}:{paired:true,locked:true};
-      all.storageProtection=await protection(state,raw);
+      if(needsProtection)all.storageProtection=await protection(state,raw);
       if(keys==null)return all;
-      const names=typeof keys==='string'?[keys]:Array.isArray(keys)?keys:Object.keys(keys);
       return Object.fromEntries(names.map(name=>[name,all[name]??(Array.isArray(keys)||typeof keys==='string'?undefined:keys[name])]));
     },
     set(updates){

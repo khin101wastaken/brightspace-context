@@ -1,0 +1,21 @@
+{
+  "Modules": [
+    {
+      "ModuleId": 991101,
+      "Title": "Experiment design",
+      "Modules": [],
+      "Topics": [
+        {
+          "TopicId": 992101,
+          "Title": "Designing a fair experiment",
+          "TypeIdentifier": "File",
+          "Url": "/demo/content/fair-experiment.pptx",
+          "LastModifiedDate": "2026-01-01T00:00:00Z"
+        }
+      ],
+      "Description": {
+        "Html": "<p>Read the slides. Compare the watering schedules while keeping soil, plants and sunlight comparable.</p>"
+      }
+    }
+  ]
+}

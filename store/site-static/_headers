@@ -1,0 +1,4 @@
+/demo/d2l/*
+  Access-Control-Allow-Origin: *
+/demo/content/*
+  Access-Control-Allow-Origin: *

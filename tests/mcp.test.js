@@ -1,3 +1,4 @@
+import {COMPANION_VERSION} from '../companion/version.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdir,mkdtemp,rm} from 'node:fs/promises';
@@ -34,13 +35,14 @@ test('desktop MCP process lists, resolves and serves an actual cached PDF withou
   const rejected=await fetch(`${companion.url}/v1/catalog/semesters`,{method:'PUT',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(catalog)});assert.equal(rejected.status,401);
   const synced=await fetch(`${companion.url}/v1/catalog/semesters`,{method:'PUT',headers,body:JSON.stringify(catalog)});assert.equal(synced.status,200);
   await client.connect(transport);
-  const tools=await client.listTools();assert.deepEqual(tools.tools.map(t=>t.name),['list_announcements','get_announcement','list_assignments','get_assignment','request_assignment_attachment','request_catalog_sync','get_catalog_sync','list_cached_documents','get_cached_document','export_document','read_document_text','create_document_link','list_courses','search_catalog','request_document','get_document_request']);
+  assert.equal(client.getServerVersion().version,COMPANION_VERSION);
+  const tools=await client.listTools();assert.deepEqual(tools.tools.map(t=>t.name),['list_announcements','get_announcement','list_assignments','get_assignment','request_assignment_attachment','request_catalog_sync','get_catalog_sync','list_cached_documents','get_cached_document','export_document','read_document_text','read_document_image','create_document_link','list_courses','search_catalog','request_document','get_document_request']);
   const courses=JSON.parse((await client.callTool({name:'list_courses',arguments:{query:'Happiness'}})).content[0].text);
   assert.equal(courses.courses[0].courseId,'200');assert.equal(courses.semesters[0].title,'2026 Fall');
   const uncached=await client.callTool({name:'search_catalog',arguments:{query:'gratitude'}});
   const found=JSON.parse(uncached.content[0].text);assert.equal(found.total,1);assert.equal(found.entries[0].cachedDocumentId,null);assert.equal(found.entries[0].cacheSupported,true);assert.deepEqual(found.entries[0].modulePath,['Week 1','Readings']);
   const outline=JSON.parse((await client.callTool({name:'search_catalog',arguments:{courseId:'200',limit:2}})).content[0].text);assert.equal(outline.total,3);assert.equal(outline.nextOffset,2);assert.equal(outline.entries[1].parentKey,'module:10');
-  const notes=JSON.parse((await client.callTool({name:'search_catalog',arguments:{query:'Earl Dahl'}})).content[0].text);
+  const notes=JSON.parse((await client.callTool({name:'search_catalog',arguments:{query:'Earl Girl'}})).content[0].text);
   assert.equal(notes.total,1);assert.equal(notes.entries[0].description,moduleNotes);assert.equal(notes.entries[0].descriptionStatus,'synced');assert.equal(notes.entries[0].descriptionTruncated,false);
   assert.equal(notes.entries[0].url,'https://brightspace.nyu.edu/d2l/le/lessons/200/units/20');assert.equal(notes.entries[0].cacheSupported,false);
   assert.equal((await companion.cache.stats()).files,1,'catalog sync must not download or cache PDFs');

@@ -1,3 +1,4 @@
+import {smokeImage} from './smoke-images.js';
 import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
@@ -139,6 +140,16 @@ async function smokeMac(artifact,record) {
     const read=await client.callTool({name:'read_document_text',arguments:{id:saved.id}});
     assert.notEqual(read.isError,true,read.content[0].text);
     assert.match(JSON.parse(read.content[0].text).text,/Brightspace macOS fixture/);
+    if(await stat(path.join(app,'companion','document-image.js')).then(s=>s.isFile(),error=>{if(error.code!=='ENOENT')throw error;return false;})) {
+      assert.ok(tools.some(tool=>tool.name==='read_document_image'));
+      await smokeImage(client,saved.id,'page');
+      const slideMeta={...metadata,topicId:'2',sourceUrl:'https://brightspace.nyu.edu/content/enforced/100/demo.pptx'};
+      const upload=await request('/v1/cache/lookup',{method:'POST',data:JSON.stringify(slideMeta),token:pairing.token});
+      const deck=await readFile(path.join(app,'companion','demo-assets','fair-experiment.pptx'));
+      const slides=await request('/v1/cache/uploads/'+upload.uploadId,{method:'PUT',data:deck,token:pairing.token});
+      await smokeImage(client,slides.id,'slide');
+      console.log('PASS: packaged MCP returned both PDF and PowerPoint images.');
+    }
     await client.close();client=undefined;
     await stop(child,{graceful:true});child=undefined;
     console.log('PASS: app signature, Apple silicon runtime, isolated Keychain, pairing, encrypted cache, Codex setup, and PDF reading after restart.');

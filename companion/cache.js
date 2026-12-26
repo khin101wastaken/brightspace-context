@@ -4,20 +4,21 @@ import {createHash} from 'node:crypto';
 import {openVault,VAULT_OVERHEAD} from './vault.js';
 import {documentFormat,validateDocument,MAX_FILE_BYTES} from '../extension/document-formats.js';
 import {assignmentAttachmentFormat} from '../extension/activity-protocol.js';
+import {readPlainText} from './document-text.js';
 
 export const DEFAULT_BUDGET=500*1024*1024;
 export {MAX_FILE_BYTES};
 export const MAX_PDF_BYTES=MAX_FILE_BYTES; // Older extensions use this wire field.
-const formatOf=(value,provider)=>value?.assignmentId!=null?assignmentAttachmentFormat(value,provider,documentFormat):documentFormat(value?.sourceUrl,{provider});
+const formatOf=(value,provider)=>value?.assignmentId!=null?assignmentAttachmentFormat(value,provider):documentFormat(value?.sourceUrl,{provider});
 export function validateMetadata(value,{provider='nyu'}={}) {
   if(value?.provider && value.provider!==provider)throw new Error('Document belongs to another library.');
   if(!value || !/^\d+$/.test(value.courseId) || !/^\d+$/.test(value.topicId)) throw new Error('Invalid course or topic ID.');
   const url=new URL(value.sourceUrl);
   const format=formatOf(value,provider);
-  if(!format) throw new Error('Only NYU-hosted PDF, PPTX and DOCX files can be cached.');
+  if(!format) throw new Error('Only accessible Brightspace-hosted files can be cached.');
   if(typeof value.title!=='string' || value.title.length>1000 || typeof value.courseTitle!=='string' || value.courseTitle.length>1000 || !Array.isArray(value.modulePath) || value.modulePath.length>100 || value.modulePath.some(p=>typeof p!=='string' || p.length>1000)) throw new Error('Invalid document metadata.');
   if(value.lastModifiedAt!=null && (typeof value.lastModifiedAt!=='string' || value.lastModifiedAt.length>100)) throw new Error('Invalid modification date.');
-  return {...(provider==='demo'?{provider}:{}),...(value.assignmentId!=null?{assignmentId:value.assignmentId}:{}),courseId:value.courseId,topicId:value.topicId,title:value.title,courseTitle:value.courseTitle,modulePath:value.modulePath,sourceUrl:url.href,lastModifiedAt:value.lastModifiedAt || null,extension:format.extension,mimeType:format.mimeType};
+  return {...(provider==='demo'?{provider}:{}),...(value.assignmentId!=null?{assignmentId:value.assignmentId}:{}),courseId:value.courseId,topicId:value.topicId,title:value.title,courseTitle:value.courseTitle,modulePath:value.modulePath,sourceUrl:url.href,lastModifiedAt:value.lastModifiedAt || null,fileName:format.fileName,extension:format.extension,mimeType:format.mimeType};
 }
 export const cacheId=metadata=>createHash('sha256').update(metadata.assignmentId==null?`${metadata.courseId}:${metadata.topicId}`:`assignment:${metadata.courseId}:${metadata.assignmentId}:${metadata.topicId}`).digest('hex');
 
@@ -31,7 +32,9 @@ export async function openCache(directory,{budgetBytes=DEFAULT_BUDGET,now=Date.n
   const blobPath=(id,entry)=>{
     const format=formatOf(entry,provider);
     if(!/^[a-f0-9]{64}$/.test(id) || !format) throw new Error('Invalid cache ID or format.');
-    return path.join(directory,`${id}.${format.extension}`);
+    if(format.builtInReader)return path.join(directory,`${id}.${format.extension}`);
+    if(!/^[a-f0-9]{64}$/.test(entry.sha256))throw new Error('Invalid original file checksum.');
+    return path.join(directory,`${id}.${entry.sha256}.file`);
   };
   for(const [id,entry] of Object.entries(entries)) {
     try {
@@ -46,11 +49,12 @@ export async function openCache(directory,{budgetBytes=DEFAULT_BUDGET,now=Date.n
   const persist=data=>vault.write('index.json',manifest(data));
   // Drop orphan blobs left by a crash, using validated, fixed-format filenames only.
   for(const name of await readdir(directory)) {
-    if(/^[a-f0-9]{64}\.(?:pdf|pptx|docx)(?:\.vault)?$/.test(name)) {
+    if(/^[a-f0-9]{64}\.(?:pdf|pptx|docx|[a-f0-9]{64}\.file)(?:\.vault)?$/.test(name)) {
       const entry=entries[name.slice(0,64)];
       if(!entry || path.basename(blobPath(entry.id,entry))!==name.replace(/\.vault$/,'')) await unlink(path.join(directory,name));
     }
     if(/^(?:[a-f0-9]{64}|index\.json|pairing\.json)(?:\.vault)?\.[a-f0-9-]{36}\.tmp$/.test(name)) await unlink(path.join(directory,name));
+    if(/^[a-f0-9]{64}\.[a-f0-9]{64}\.file\.vault\.[a-f0-9-]{36}\.tmp$/.test(name))await unlink(path.join(directory,name));
   }
   while(usage(entries)>budgetBytes && Object.keys(entries).length) {
     const oldest=Object.values(entries).sort((a,b)=>a.lastAccessAt-b.lastAccessAt)[0];
@@ -82,7 +86,7 @@ export async function openCache(directory,{budgetBytes=DEFAULT_BUDGET,now=Date.n
     }),
     lookup:metadata=>serial(async()=>{
       const meta=validateMetadata(metadata,{provider}),id=cacheId(meta),entry=entries[id];
-      const fresh=entry && entry.sourceUrl===meta.sourceUrl && entry.lastModifiedAt===meta.lastModifiedAt && (meta.lastModifiedAt || now()-entry.fetchedAt<5*60*1000);
+      const fresh=entry && entry.sourceUrl===meta.sourceUrl && entry.fileName===meta.fileName && entry.lastModifiedAt===meta.lastModifiedAt && (meta.lastModifiedAt || now()-entry.fetchedAt<5*60*1000);
       if(!fresh) return {hit:false,id};
       try {
         const bytes=await vault.read(path.basename(blobPath(id,entry)));
@@ -96,8 +100,10 @@ export async function openCache(directory,{budgetBytes=DEFAULT_BUDGET,now=Date.n
     }),
     put:(metadata,bytes)=>serial(async()=>{
       const meta=validateMetadata(metadata,{provider}),id=cacheId(meta);
-      validateDocument(bytes,formatOf(meta,provider));
-      const entry={...meta,id,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex'),fetchedAt:now(),lastAccessAt:now()};
+      const format=formatOf(meta,provider);
+      validateDocument(bytes,format);
+      const textReadingSupported=format.builtInReader || readPlainText(bytes)!==null;
+      const entry={...meta,id,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex'),fetchedAt:now(),lastAccessAt:now(),textReadingSupported};
       const next={...entries,[id]:entry},evicted=[];
       while(usage(next)>budgetBytes) {
         const oldest=Object.values(next).filter(e=>e.id!==id).sort((a,b)=>a.lastAccessAt-b.lastAccessAt)[0];
@@ -107,7 +113,7 @@ export async function openCache(directory,{budgetBytes=DEFAULT_BUDGET,now=Date.n
       const previous=entries[id];
       await vault.write(path.basename(blobPath(id,entry)),bytes);await persist(next);
       entries=next;
-      if(previous && previous.extension!==entry.extension) await vault.remove(path.basename(blobPath(id,previous))).catch(()=>{});
+      if(previous && blobPath(id,previous)!==blobPath(id,entry)) await vault.remove(path.basename(blobPath(id,previous))).catch(()=>{});
       for(const removed of evicted) await vault.remove(path.basename(blobPath(removed.id,removed))).catch(()=>{});
       return {hit:false,id,entry,evicted:evicted.length,stats:stats()};
     }),

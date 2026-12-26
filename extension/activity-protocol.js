@@ -1,4 +1,5 @@
 import {sourceConfig} from './sources.js';
+import {fileFormat} from './document-formats.js';
 
 export const activityCapability='course-activity';
 export const activityResultLimit=256*1024;
@@ -29,7 +30,7 @@ export const assignmentAttachmentUrl=(courseId,assignmentId,fileId)=>`${sourceCo
 export const assignmentUrl=(courseId,assignmentId)=>`${sourceConfig('nyu').base}/d2l/lms/dropbox/user/folder_submit_files.d2l?db=${assignmentId}&grpid=0&isprv=0&bp=0&ou=${courseId}`;
 
 // Brightspace's attachment route carries IDs, so the declared file name supplies the format.
-export function assignmentAttachmentFormat(metadata,provider,documentFormat) {
+export function assignmentAttachmentFormat(metadata,provider) {
   if(provider!=='nyu' || ![metadata.courseId,metadata.assignmentId,metadata.topicId].every(activityId) || metadata.sourceUrl!==assignmentAttachmentUrl(metadata.courseId,metadata.assignmentId,metadata.topicId) || typeof metadata.title!=='string') return null;
-  return documentFormat(`${sourceConfig('nyu').base}/content/${encodeURIComponent(metadata.title.toWellFormed())}`);
+  return fileFormat(metadata.title);
 }

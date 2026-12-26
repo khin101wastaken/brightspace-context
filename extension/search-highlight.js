@@ -36,6 +36,46 @@ export function matchingPassages(text,patterns) {
   return ranges;
 }
 
+// The browser and companion share direct-match rules. Paths provide context
+// for files, while each description line is searched independently.
+export function searchOutline(entries,query,{filenameFor=()=>null}={}) {
+  const terms=query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  const prefixTerms=/\s$/.test(query)?[]:terms.slice(-1);
+  const patterns=terms.map((term,index)=>searchTermPattern([term],{prefixTerms:index===terms.length-1?prefixTerms:[]}));
+  const matches=new Set(),noteMatches=new Set(),deepestMatches=new Set(),expandedModules=new Set(),titleMatches=new Set(),filenameMatches=new Set();
+  if(!terms.length) return {entries,terms,prefixTerms,matches,noteMatches,deepestMatches,expandedModules,filenameMatches,resourceMatches:0,moduleMatches:0};
+  const byKey=new Map(entries.map(e=>[e.key,e])),included=new Set(),ancestorsByKey=new Map();
+  const allIn=value=>patterns.every(pattern=>pattern.test(value || ''));
+  for(const entry of entries) {
+    const ancestors=[],visited=new Set([entry.key]);
+    for(let p=byKey.get(entry.parentKey);p && !visited.has(p.key);p=byKey.get(p.parentKey)) {ancestors.push(p);visited.add(p.key);}
+    ancestorsByKey.set(entry.key,ancestors);
+    const title=entry.title || '',filename=filenameFor(entry) || '',ancestorTitles=ancestors.map(e=>e.title).join(' ');
+    if(allIn(title)) titleMatches.add(entry.key);
+    if(filename && allIn(filename) && !allIn(title)) filenameMatches.add(entry.key);
+    const ownNotes=matchingPassages(entry.description,patterns).length>0;
+    if(entry.kind==='module' && ownNotes) noteMatches.add(entry.key);
+    const scopedFile=entry.kind==='document' && !allIn(ancestorTitles) && (allIn(`${ancestorTitles} ${title}`) || (!!filename && allIn(`${ancestorTitles} ${filename}`)));
+    if(scopedFile && filename && !allIn(`${ancestorTitles} ${title}`)) filenameMatches.add(entry.key);
+    if(titleMatches.has(entry.key) || filenameMatches.has(entry.key) || ownNotes || scopedFile) matches.add(entry.key);
+  }
+  for(const entry of entries) {
+    const ancestors=ancestorsByKey.get(entry.key);
+    if(matches.has(entry.key) || ancestors.some(e=>e.kind==='module' && titleMatches.has(e.key))) {
+      included.add(entry.key);ancestors.forEach(e=>included.add(e.key));
+    }
+  }
+  for(const key of matches) {
+    ancestorsByKey.get(key).forEach(e=>expandedModules.add(e.key));
+    if(noteMatches.has(key)) expandedModules.add(key);
+    deepestMatches.add(key);
+  }
+  for(const key of matches) for(const ancestor of ancestorsByKey.get(key)) deepestMatches.delete(ancestor.key);
+  return {entries:entries.filter(e=>included.has(e.key)),terms,prefixTerms,matches,noteMatches,deepestMatches,expandedModules,filenameMatches,
+    resourceMatches:entries.filter(e=>e.kind==='document' && matches.has(e.key)).length,
+    moduleMatches:entries.filter(e=>e.kind==='module' && matches.has(e.key)).length};
+}
+
 export function appendHighlightedPassages(element,text,terms,{prefixTerms=terms}={}) {
   const value=String(text??''),document=element.ownerDocument;
   const patterns=terms.filter(Boolean).map(term=>searchTermPattern([term],{prefixTerms}));
