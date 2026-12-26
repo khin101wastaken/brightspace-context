@@ -79,7 +79,7 @@ async function refresh() {
   ));
   renderList('files',documents,'No cached files.',file=>row(
     file.title,
-    `${file.courseTitle} · ${file.extension.toUpperCase()} · ${size(file.bytes)} · ${new Date(file.fetchedAt).toLocaleDateString()}`,
+    `${file.courseTitle} · ${file.extension?.toUpperCase() || 'File'} · ${size(file.bytes)} · ${new Date(file.fetchedAt).toLocaleDateString()}`,
     ()=>{if(confirm(`Remove “${file.title}” from this cache?`)) void remove(`cache/${file.id}`);},
     'Remove',
   ));
@@ -128,4 +128,4 @@ element('codex').onclick=()=>perform(async()=>{
 },{reload:false});
 
 if(credentialPattern.test(token)) void perform(refresh,{reload:false});
-else notice.textContent='Open the controls from the Brightspace Context tray icon.';
+else notice.textContent='Open the dashboard from the Brightspace Context menu.';

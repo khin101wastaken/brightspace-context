@@ -24,14 +24,18 @@ export function sourceStorage(storage,provider='nyu') {
     if(match) return match[1]===provider?key.slice(match[0].length):null;
     return provider!=='nyu' && scoped(key)?null:key;
   };
+  const getKeys=async()=>{
+    const names=storage.getKeys?await storage.getKeys():Object.keys(await storage.get(null));
+    return [...new Set(names.map(decode).filter(name=>name!==null))];
+  };
   return {
     ...storage,
+    getKeys,
     async get(keys) {
-      const all=await storage.get(null),values={};
-      for(const [key,value] of Object.entries(all)){const name=decode(key);if(name!==null)values[name]=value;}
-      if(keys==null)return values;
-      const names=typeof keys==='string'?[keys]:Array.isArray(keys)?keys:Object.keys(keys);
-      return Object.fromEntries(names.map(key=>[key,values[key]??(typeof keys==='object' && !Array.isArray(keys)?keys[key]:undefined)]));
+      const names=keys==null?await getKeys():typeof keys==='string'?[keys]:Array.isArray(keys)?keys:Object.keys(keys);
+      const visible=names.filter(name=>decode(sourceKey(name,provider))===name);
+      const values=await storage.get(visible.map(name=>sourceKey(name,provider)));
+      return Object.fromEntries(names.map(name=>[name,(visible.includes(name)?values[sourceKey(name,provider)]:undefined)??(keys && typeof keys==='object' && !Array.isArray(keys)?keys[name]:undefined)]));
     },
     set:values=>storage.set(Object.fromEntries(Object.entries(values).map(([key,value])=>[sourceKey(key,provider),value]))),
     remove:keys=>storage.remove((Array.isArray(keys)?keys:[keys]).map(key=>sourceKey(key,provider))),

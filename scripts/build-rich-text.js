@@ -22,6 +22,11 @@ for(const [filename,contents] of files) {
   if(process.argv.includes('--check')) {
     const current=await readFile(filename),same=typeof contents==='string'?current.toString().replace(/\r\n/g,'\n')===contents.replace(/\r\n/g,'\n'):current.equals(contents);
     if(!same) throw new Error(`Stale generated file: ${filename}. Run npm run build:rich-text.`);
-  } else {await mkdir(path.dirname(filename),{recursive:true});await writeFile(filename,contents);}
+  } else {
+    await mkdir(path.dirname(filename),{recursive:true});
+    // Regenerating the extension from a Windows checkout must produce the same ZIP.
+    const output=filename.startsWith('extension/') && typeof contents==='string'?contents.replace(/\r\n/g,'\n'):contents;
+    await writeFile(filename,output);
+  }
 }
 console.log(process.argv.includes('--check')?'Local browser and companion bundles match their sources.':'Bundled browser assets, local document readers and licenses.');

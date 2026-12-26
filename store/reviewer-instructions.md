@@ -1,9 +1,9 @@
-# Reviewer instructions: Brightspace Catalog 0.10.0 beta
+# Brightspace Catalog beta review
 
 ## Test the extension without the companion
 
 1. Install the Chrome extension under review. Open the popup and choose **Browse resources**.
-2. Choose **Advanced → Demo and testing → Hosted demo**. Select **Demo 2026 Fall** and click **Sync semester**. Expect two courses.
+2. Choose **Advanced → Demo and testing → Hosted demo**. Choose **Open demo LMS**, return to Resources, and select **Demo 2026 Fall** and click **Sync semester**. Expect two courses.
 3. Select Urban Garden Lab and search `east gate` for a module note. Clear the search, expand Fieldwork and Week 1: Observation, and download the field guide PDF using its inline button.
 
 The [hosted demo](https://brightspace-context.khin101.chatgpt.site/demo/) serves the fictional outlines and files to the extension. To test companion features and simulated session recovery across both apps, use the Local demo below.
@@ -12,8 +12,8 @@ The [hosted demo](https://brightspace-context.khin101.chatgpt.site/demo/) serves
 
 The companion includes an interactive fictional LMS that uses the same extension sync, parsing, download, worker/cache and MCP paths. This feature is available to all users. It is clearly labeled Demo and kept separate from the real NYU library. It does not grant or validate NYU access.
 
-1. On Windows 10/11 x64, install companion 0.10.0 beta from https://brightspace-context.khin101.chatgpt.site/setup/ and keep it running. The separate unsigned preview installer includes Node; no development checkout or npm is needed.
-2. Install the extension package under review. Open its popup and enter the code printed by the companion. School credentials are never requested by the extension.
+1. Install the companion for Windows x64 or Apple silicon from the [setup guide](https://brightspace-context.khin101.chatgpt.site/setup/) and keep it running. The installer includes Node.
+2. Install the extension package under review. Open its popup and enter the code shown by the tray or menu bar companion. School credentials are never requested by the extension.
 3. Choose **Resources → Advanced → Demo and testing → Local demo**, then select **Demo 2026 Fall** and **Sync semester**. Expect two courses, nested modules, module landing-page notes, file types and inline Download/Save as controls. Search `east gate` to find a note. The scan downloads metadata, not every file.
 4. Download the PDF, DOCX or PPTX sample. Locked items and external links do not get direct-download controls. Advanced → Show manual cache buttons allows a manual cache test; cache the same file twice to see a fetch followed by a hit.
 5. Open http://127.0.0.1:47653/demo/ . Add a sample reading, then resync in Resources; an additional reading and updated notes appear. Simulate expired access, try an uncached retrieval or fresh scan, restore access on the demo page and retry. Reset affects only fictional fixtures and does not delete the real library.

@@ -2,12 +2,13 @@ import {readFile,lstat,mkdir,writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {validExtensionVersion} from './build-common.js';
 import {zipSync,unzipSync,strFromU8} from 'fflate';
 
 export const EXTENSION_FILES=[
   'manifest.json','background.js','brightspace-client.js','catalog.js','companion-client.js','course-api.js','activity-protocol.js','course-activity.js',
   'download.js','file-downloads.js','appearance.js','motion-settings.js','popup.css','popup.html','popup.js','resources.html','resources.js',
-  'retrieval-worker.js','semester.js','semester-picker.js','sync-progress.js','ui-motion.js','tab-context.js','rich-text.js','document-formats.js','search-highlight.js','product-links.js','private-storage.js','sources.js','source-picker.js','LICENSE','THIRD-PARTY-LICENSES.txt',
+  'retrieval-worker.js','retrieval-protocol.js','semester.js','semester-picker.js','sync-progress.js','ui-motion.js','tab-context.js','rich-text.js','document-formats.js','search-highlight.js','product-links.js','private-storage.js','sources.js','source-picker.js','LICENSE','THIRD-PARTY-LICENSES.txt',
   ...[16,32,48,128].map(size=>`icons/icon-${size}.png`),
 ];
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
@@ -19,7 +20,7 @@ export function validateExtension(files) {
   requireFile(files,'manifest.json');
   requireFile(files,'LICENSE');requireFile(files,'THIRD-PARTY-LICENSES.txt');
   const manifest=JSON.parse(strFromU8(files['manifest.json'] || new Uint8Array()));
-  if(manifest.manifest_version!==3 || !/^\d+\.\d+\.\d+$/.test(manifest.version) || !manifest.name || !manifest.description || manifest.description.length>132) throw new Error('Invalid store manifest metadata.');
+  if(manifest.manifest_version!==3 || !validExtensionVersion(manifest.version) || !manifest.name || !manifest.description || manifest.description.length>132) throw new Error('Invalid store manifest metadata.');
   const allowed=new Set(['scripting','storage','downloads','alarms']);
   if(!Array.isArray(manifest.permissions) || new Set(manifest.permissions).size!==allowed.size || manifest.permissions.length!==allowed.size || manifest.permissions.some(value=>!allowed.has(value))) throw new Error('Unexpected extension permissions. Review the store permission explanations.');
   const hosts=manifest.host_permissions;

@@ -1,10 +1,25 @@
-# Pinned priority: Chrome Web Store submission
+# Public beta release checklist
 
-Updated November 7, 2026. The publisher completed the dashboard submission for the unlisted Windows/NYU pilot. The public listing did not yet show the extension title or an install button when checked.
+As of December 26, 2026, the [setup guide](https://brightspace-context.khin101.chatgpt.site/setup/) links to Chrome Web Store 0.10.0 beta, Windows x64 0.10.1 beta and Mac arm64 0.10.1.3 preview. The matching extension and companion at 0.10.1.4 are development builds. The fourth number tracks local revisions.
 
-## Next release target: 0.10.0 beta
+## Before the next public beta
 
-The retrieval pipeline is accepted for the current MVP. The 0.10.0 beta companion was built at `da7a5dd792c0d879a564c02d272bf16882fc53b0`. The Chrome ZIP includes a hosted demo for extension review without the companion. See the [dashboard handoff](../store/UPDATE-0.10.0.md) for the current ZIP, checksums and review steps.
+- [x] Run the 180 tests on Windows with Node 22 and 24. Check the browser bundles, the shared retrieval contract and the extension permission list.
+- [x] Verify Windows upgrade from 0.10.1.1 with an existing tray, MCP process, paired browser, encrypted cache and queued work in an isolated test.
+- [x] Test the Apple silicon app on the macOS runner with a temporary Keychain, Chromium pairing, sample retrieval, restart and visual reading.
+- [x] Load the development ZIP in a clean Chromium profile with no pairing. Open the hosted demo, sync two courses, find the east gate note and download the sample PDF.
+- [x] Published pilot. The publisher reports about three independent users for roughly a month with few issues and confirms the Windows setup works.
+- [ ] Prioritize the [signed-in Apple silicon pilot](MACOS-INSTALLER.md#signed-in-physical-mac-acceptance). Use the matching development extension and companion. Read an NYU assignment attachment and a diagram, then restart and confirm cache access.
+- [ ] Repeat with the updated Windows pair. Check announcements, a ZIP or notebook, and PDF or slide images. Record any differences and resolve blockers.
+- [ ] Check fresh Windows onboarding, launch at sign-in after reboot and recovery from an expired session.
+- [ ] Select the public version, update both components and remove the local label. Use the [submission draft](../store/SUBMISSION.md) to check the listing, data disclosures and reviewer instructions.
+- [ ] Build and test both desktop packages from one clean release commit. Verify their checksums, signing status and installation instructions. Exercise the generated site before deployment.
+- [ ] Publish the matching policy, setup and reviewer guide. Confirm both live download hashes and sample files. Keep the guide clear about which features require the updated extension.
+- [ ] Submit the release ZIP to the existing store item. After approval, verify a clean store install, Hosted demo and pairing with the public installers.
+
+## Historical pilot, 0.10.0 beta
+
+The retrieval pipeline is accepted for the current MVP. The 0.10.0 beta companion was built at `da7a5dd792c0d879a564c02d272bf16882fc53b0`. The Chrome ZIP includes a hosted demo for extension review without the companion. See the [dashboard handoff](../store/UPDATE-0.10.0.md) for the original ZIP, checksums and review steps.
 
 - [x] 140 source tests pass, including bounded PDF/Office reading, encrypted original-byte integrity, expiring download links and existing browser/demo flows.
 - [x] The actual desktop connector read a real 10-page PDF completely in two bounded responses, with no plaintext export; user accepted the current retrieval pipeline.
@@ -17,9 +32,9 @@ The retrieval pipeline is accepted for the current MVP. The 0.10.0 beta companio
 - [x] Verify the extracted final Chrome ZIP in a clean profile without pairing. Hosted demo synced both courses, found the module note, and downloaded the original sample PDF.
 - [x] Publish the matching setup, reviewer and privacy pages. Retain the existing listing screenshots, including the actual Chrome popup.
 - [x] Submit 0.10.0 beta for the unlisted pilot on item `iadmhandkbomngnaplppiopojmfkcodi`.
-- [ ] Verify installation and Hosted demo from the live Chrome Web Store listing, then add the verified install link to the setup page.
+- [x] Confirm the listing is available and link it from the setup page.
 
-One-click MCP registration, tray/autostart, automatic updates, Claude, Firefox and indexing/RAG/OCR remain follow-ups. They are not added as beta blockers. Live tests and final packaging should not introduce another feature sweep.
+Windows 0.10.1 added guided Codex registration, tray controls and optional launch at sign-in. See the [roadmap](ROADMAP.md) for remaining work.
 
 - [ ] Low priority, after the beta submission. Auto-dismiss the Resources “Download started” banner after a short delay. Keep download errors and per-file status visible.
 

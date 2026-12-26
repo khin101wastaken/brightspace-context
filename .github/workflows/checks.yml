@@ -15,6 +15,7 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci
+      - run: npm run quality
       - name: Check Windows key protection across subprocess environments
         run: node scripts/check-key-protection.js
       - run: npm run build:rich-text -- --check

@@ -1,6 +1,7 @@
 import {sourceEndpoint,sourceConfig} from './sources.js';
 import {cacheDocumentMetadata,claimRequest,finishRequest,progressRequest,companionStatus,COMPANION_URL} from './companion-client.js';
-import {activityCapability,activityResultLimit} from './activity-protocol.js';
+import {workerCapabilities,genericFiles} from './retrieval-protocol.js';
+import {activityResultLimit} from './activity-protocol.js';
 import {readCourseActivity} from './course-activity.js';
 
 export function failureCode(error) {
@@ -14,7 +15,14 @@ export function createRetrievalWorker({provider='nyu',getSettings,report=async()
   sourceConfig(provider);
   const loginMessage=provider==='demo'?'Restore demo access on the local demo LMS page, then retry requests.':'Sign into Brightspace in Chrome, then choose Retry requests.';
   let socket=null,heartbeat=null,deadline=null,reconnect=null,stopped=false,connecting=false,draining=null,again=false,retryMs=5000,generation=0;
-  let activity=null;
+  const capabilities=workerCapabilities({catalogSync:!!syncCatalogRequest,courseActivity});
+  let activity=null,transfer=null,documentHeartbeat=false;
+  function interrupt() {
+    generation++;
+    transfer?.abort();
+    activity?.controller.abort();
+    activity=null;
+  }
   const update=value=>Promise.resolve(report(value)).catch(()=>{});
   function retry(message) {
     if(stopped) return;
@@ -23,7 +31,7 @@ export function createRetrievalWorker({provider='nyu',getSettings,report=async()
   }
   function release(current,message) {
     if(current!==socket) return;
-    activity?.controller.abort();activity=null;
+    interrupt();
     socket=null;clearInterval(heartbeat);clearTimeout(deadline);heartbeat=deadline=null;
     // Keep the error handler attached while closing a pending handshake; stale
     // socket events must never disconnect a newer connection.
@@ -42,9 +50,9 @@ export function createRetrievalWorker({provider='nyu',getSettings,report=async()
     let result;
     try {
       await assertActive();
-      result=await readCourseActivity(message.operation,message.args,{courseTitle:message.courseTitle,fetcher,token,signal:controller.signal});
+      result=await readCourseActivity(message.operation,message.args,{courseTitle:message.courseTitle,fetcher,token,signal:controller.signal,prepareOnly:message.prepareOnly===true});
     } catch(error) {
-      const code=error.code==='UNSUPPORTED_FILE'?error.code:failureCode(error);
+      const code=['UNSUPPORTED_FILE','UPDATE_COMPANION'].includes(error.code)?error.code:failureCode(error);
       result={code,error:code==='FAILED'?'Could not read this Brightspace activity. Open it in Brightspace and try again.':error.message};
     }
     try {
@@ -60,42 +68,100 @@ export function createRetrievalWorker({provider='nyu',getSettings,report=async()
       do {
         again=false;
         while(!stopped) {
-          const settings=await getSettings();if(!settings.enabled || !settings.token) return;
-          const claimed=await claimRequest(settings.token,fetcher,{catalogSync:!!syncCatalogRequest,provider});
+          const attempt=generation;
+          const settings=await getSettings();
+          if(stopped || generation!==attempt || !settings.enabled || !settings.token) break;
+          let claimed;
+          try {
+            claimed=await claimRequest(settings.token,fetcher,{catalogSync:!!syncCatalogRequest,courseActivity,provider});
+          } catch(error) {
+            if(stopped || generation!==attempt) break;
+            throw error;
+          }
           if(!claimed.job) {
+            if(stopped || generation!==attempt) break;
             if(claimed.retryClaim) continue;
             if(claimed.blocked==='needs_login') await update({state:'needs_login',message:loginMessage});
             break;
           }
-          const {requestId,leaseId,metadata,sync}=claimed.job,isSync=claimed.job.kind==='catalog-sync',attempt=generation;
-          let leaseTimer=null,leaseError=null,progress={phase:'discovering'},renewing=Promise.resolve();
-          const assertActive=async()=>{const current=await getSettings();if(stopped || generation!==attempt || !current.enabled || current.token!==settings.token) throw Object.assign(new Error('Model requests paused or connection changed.'),{code:'PAUSED'});if(leaseError) throw leaseError;};
-          const renew=()=>{renewing=renewing.then(async()=>{await assertActive();await progressRequest({requestId,leaseId,progress},settings.token,fetcher,{provider});});return renewing;};
-          await update({state:'fetching',message:isSync?'Refreshing Brightspace catalog…':`Fetching: ${metadata.title}`,requestId});
+          const {requestId,leaseId,metadata,sync}=claimed.job;
+          const isSync=claimed.job.kind==='catalog-sync';
+          const controller=new AbortController();
+          transfer=controller;
+          let leaseTimer,leaseError,finishing=false,progress=isSync?{phase:'discovering'}:undefined,renewing=Promise.resolve();
+          const current=()=>!stopped && generation===attempt;
+          const show=value=>current()?update({...value,requestId}):undefined;
+          const assertActive=async()=>{
+            const latest=await getSettings();
+            if(!current() || !latest.enabled || latest.token!==settings.token) {
+              throw Object.assign(new Error('Model requests paused or connection changed.'),{code:'PAUSED'});
+            }
+            if(leaseError) throw leaseError;
+          };
+          const renew=()=>{
+            renewing=renewing.then(async()=>{
+              await assertActive();
+              await progressRequest({requestId,leaseId,progress},settings.token,fetcher,{provider});
+            });
+            return renewing;
+          };
+          const finish=async value=>{
+            clearInterval(leaseTimer);
+            await renewing.catch(()=>{});
+            finishing=true;
+            return finishRequest({requestId,leaseId,...value},settings.token,fetcher,{provider});
+          };
           try {
+            await assertActive();
+            await show({state:'fetching',message:isSync?'Refreshing Brightspace catalog…':'Fetching: '+metadata.title});
+            if(isSync || documentHeartbeat) {
+              leaseTimer=setInterval(()=>{void renew().catch(error=>{leaseError=error;controller.abort();});},leaseHeartbeatMs);
+            }
             if(isSync) {
-              const onProgress=async value=>{progress=value;await renew();await update({state:'fetching',message:`Catalog sync: ${progress.phase}${progress.total!=null?` · ${progress.completed}/${progress.total} courses`:''}`,requestId});};
-              leaseTimer=setInterval(()=>{void renew().catch(error=>{leaseError=error;});},leaseHeartbeatMs);
+              const onProgress=async value=>{
+                progress=value;
+                await renew();
+                await show({state:'fetching',message:'Catalog sync: '+progress.phase+(progress.total!=null?' · '+progress.completed+'/'+progress.total+' courses':'')});
+              };
               const result=await syncCatalogRequest(sync,{onProgress,assertActive});
-              await assertActive();await renewing;
-              const finished=await finishRequest({requestId,leaseId,result,code:result.code},settings.token,fetcher,{provider});
-              await update({state:finished.state==='ready'?'ready':finished.state,message:finished.state==='ready'?'Brightspace catalog refreshed. No files downloaded.':finished.error,requestId});
-              if(result.code==='NEEDS_LOGIN' || result.code==='PAUSED') return;
+              await assertActive();
+              const finished=await finish({result,code:result.code});
+              await show({state:finished.state,message:finished.state==='ready'?'Brightspace catalog refreshed. No files downloaded.':finished.error});
+              if(result.code==='NEEDS_LOGIN' || result.code==='PAUSED') break;
               continue;
             }
-            const result=await cacheDocumentMetadata(metadata,settings.token,fetcher);
-            await finishRequest({requestId,leaseId},settings.token,fetcher,{provider});
-            await update({state:'ready',message:`Ready: ${metadata.title}`,requestId,documentId:result.id});
+            if(metadata.assignmentId!=null) {
+              // The assignment may have closed, or its attachment changed while queued.
+              const {courseId,assignmentId,topicId:fileId,courseTitle}=metadata;
+              const live=await readCourseActivity('request_assignment_attachment',{courseId,assignmentId,fileId},
+                {courseTitle,fetcher,prepareOnly:true,signal:controller.signal});
+              if(live.metadata.title!==metadata.title || live.metadata.sourceUrl!==metadata.sourceUrl) {
+                throw Object.assign(new Error('The assignment attachment changed. Request it again.'),{code:'ACCESS_DENIED'});
+              }
+              await assertActive();
+            }
+            const result=await cacheDocumentMetadata(metadata,settings.token,fetcher,undefined,{signal:controller.signal,assertActive});
+            // The upload is committed. A late pause must not undo it or overwrite paused UI.
+            await finish({});
+            await show({state:'ready',message:'Ready: '+metadata.title,documentId:result.id});
           } catch(error) {
-            const code=failureCode(error);
-            await finishRequest({requestId,leaseId,code},settings.token,fetcher,{provider});
-            await update({state:code==='NEEDS_LOGIN'?'needs_login':'failed',message:code==='NEEDS_LOGIN'?loginMessage:`Retrieval failed: ${error.message}`,requestId});
-            if(code==='NEEDS_LOGIN' || code==='PAUSED') break;
-          } finally {clearInterval(leaseTimer);}
+            if(finishing) {
+              if(current()) throw error;
+              break;
+            }
+            const code=!current()?'PAUSED':failureCode(leaseError || error);
+            try {await finish({code});} catch(failure) {if(current())throw failure;}
+            if(code==='PAUSED') break;
+            await show({state:code==='NEEDS_LOGIN'?'needs_login':'failed',message:code==='NEEDS_LOGIN'?loginMessage:'Retrieval failed: '+error.message});
+            if(code==='NEEDS_LOGIN') break;
+          } finally {
+            clearInterval(leaseTimer);
+            if(transfer===controller) transfer=null;
+          }
         }
       } while(again && !stopped);
     })();
-    try {await draining;} catch(error) {await update({state:'disconnected',message:`Retrieval connection interrupted: ${error.message}`});}
+    try {await draining;} catch(error) {if(!stopped) await update({state:'disconnected',message:`Retrieval connection interrupted: ${error.message}`});}
     finally {draining=null;}
   }
   async function connect() {
@@ -107,14 +173,15 @@ export function createRetrievalWorker({provider='nyu',getSettings,report=async()
       if(stopped || attempt!==generation || !settings.enabled || !settings.token) return;
       // An absent/stopped companion is an expected state. Avoid opening noisy
       // sockets until its authenticated HTTP endpoint is actually reachable.
-      await companionStatus(settings.token,fetcher,{timeoutMs:5000,provider});
+      const status=await companionStatus(settings.token,fetcher,{timeoutMs:5000,provider});
       if(stopped || attempt!==generation) return;
+      documentHeartbeat=status.capabilities?.includes(genericFiles)===true;
       const current=new Socket(sourceEndpoint(url,provider));socket=current;
       let lastSeen=Date.now(),authenticated=false;
       deadline=setTimeout(()=>release(current,'The companion connection timed out. Retrying automatically; requests stay saved.'),connectionTimeoutMs);
       current.onopen=()=>{
         if(current!==socket) return;
-        current.send(JSON.stringify({type:'authenticate',token:settings.token,capabilities:[...(syncCatalogRequest?['catalog-sync']:[]),...(courseActivity?[activityCapability]:[])]}));
+        current.send(JSON.stringify({type:'authenticate',token:settings.token,capabilities}));
       };
       current.onmessage=event=>{
         if(current!==socket) return;
@@ -142,6 +209,6 @@ export function createRetrievalWorker({provider='nyu',getSettings,report=async()
     } catch(error) {if(attempt===generation) retry(`Companion unavailable: ${error.message}. Start Brightspace Context; requests stay saved.`);}
     finally {if(attempt===generation) connecting=false;}
   }
-  function stop() {stopped=true;generation++;connecting=false;activity?.controller.abort();activity=null;clearTimeout(reconnect);clearTimeout(deadline);clearInterval(heartbeat);reconnect=heartbeat=deadline=null;const old=socket;socket=null;try {old?.close();} catch {}}
+  function stop() {stopped=true;interrupt();connecting=false;clearTimeout(reconnect);clearTimeout(deadline);clearInterval(heartbeat);reconnect=heartbeat=deadline=null;const old=socket;socket=null;try {old?.close();} catch {}}
   return {connect,drain,stop};
 }

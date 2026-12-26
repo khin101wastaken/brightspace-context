@@ -1,0 +1,183 @@
+{
+  "initial": [
+    {
+      "name": "Demo: Urban Garden Lab",
+      "modules": [
+        {
+          "ModuleId": 991001,
+          "Title": "Fieldwork",
+          "Modules": [
+            {
+              "ModuleId": 991002,
+              "Title": "Week 1: Observation",
+              "Modules": [],
+              "Topics": [
+                {
+                  "TopicId": 992001,
+                  "Title": "Urban garden field guide",
+                  "TypeIdentifier": "File",
+                  "Url": "/demo/content/field-guide.pdf",
+                  "LastModifiedDate": "2026-01-01T00:00:00Z"
+                },
+                {
+                  "TopicId": 992002,
+                  "Title": "Observation worksheet",
+                  "TypeIdentifier": "File",
+                  "Url": "/demo/content/observation-worksheet.docx",
+                  "LastModifiedDate": "2026-01-01T00:00:00Z"
+                },
+                {
+                  "TopicId": 992004,
+                  "Title": "Locked sample reading",
+                  "TypeIdentifier": "File",
+                  "Url": "/demo/content/field-guide.pdf",
+                  "LastModifiedDate": "2026-01-01T00:00:00Z",
+                  "IsLocked": true
+                }
+              ],
+              "Description": {
+                "Html": "<p>Meet at the east gate on Tuesday at 09:00. Bring a notebook, ruler and water bottle.</p><p>Read Urban Garden: Field Guide and use the Observation worksheet.</p>"
+              }
+            }
+          ],
+          "Topics": [],
+          "Description": {
+            "Html": "<p>Start with the field guide, then complete the observation worksheet.</p>"
+          }
+        },
+        {
+          "ModuleId": 991003,
+          "Title": "Reference links",
+          "Modules": [],
+          "Topics": [
+            {
+              "TopicId": 992006,
+              "Title": "Project source and support",
+              "TypeIdentifier": "Link",
+              "Url": "https://github.com/khin101wastaken/brightspace-context"
+            }
+          ],
+          "Description": {
+            "Html": "<p>External links stay catalog-only. Locked files cannot be retrieved.</p>"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Demo: Research Methods",
+      "modules": [
+        {
+          "ModuleId": 991101,
+          "Title": "Experiment design",
+          "Modules": [],
+          "Topics": [
+            {
+              "TopicId": 992101,
+              "Title": "Designing a fair experiment",
+              "TypeIdentifier": "File",
+              "Url": "/demo/content/fair-experiment.pptx",
+              "LastModifiedDate": "2026-01-01T00:00:00Z"
+            }
+          ],
+          "Description": {
+            "Html": "<p>Read the slides. Compare the watering schedules while keeping soil, plants and sunlight comparable.</p>"
+          }
+        }
+      ]
+    }
+  ],
+  "updated": [
+    {
+      "name": "Demo: Urban Garden Lab",
+      "modules": [
+        {
+          "ModuleId": 991001,
+          "Title": "Fieldwork",
+          "Modules": [
+            {
+              "ModuleId": 991002,
+              "Title": "Week 1: Observation",
+              "Modules": [],
+              "Topics": [
+                {
+                  "TopicId": 992001,
+                  "Title": "Urban garden field guide",
+                  "TypeIdentifier": "File",
+                  "Url": "/demo/content/field-guide.pdf",
+                  "LastModifiedDate": "2026-01-01T00:00:00Z"
+                },
+                {
+                  "TopicId": 992002,
+                  "Title": "Observation worksheet",
+                  "TypeIdentifier": "File",
+                  "Url": "/demo/content/observation-worksheet.docx",
+                  "LastModifiedDate": "2026-01-01T00:00:00Z"
+                },
+                {
+                  "TopicId": 992004,
+                  "Title": "Locked sample reading",
+                  "TypeIdentifier": "File",
+                  "Url": "/demo/content/field-guide.pdf",
+                  "LastModifiedDate": "2026-01-01T00:00:00Z",
+                  "IsLocked": true
+                },
+                {
+                  "TopicId": 992005,
+                  "Title": "New reading: updated field guide",
+                  "TypeIdentifier": "File",
+                  "Url": "/demo/content/field-guide.pdf",
+                  "LastModifiedDate": "2026-01-01T00:00:00Z"
+                }
+              ],
+              "Description": {
+                "Html": "<p>Meet at the east gate on Tuesday at 09:00. Bring a notebook, ruler and water bottle.</p><p>Read Urban Garden: Field Guide and use the Observation worksheet.</p><p>Update: a new field-guide reading has been added. Review it before the next visit.</p>"
+              }
+            }
+          ],
+          "Topics": [],
+          "Description": {
+            "Html": "<p>Start with the field guide, then complete the observation worksheet.</p>"
+          }
+        },
+        {
+          "ModuleId": 991003,
+          "Title": "Reference links",
+          "Modules": [],
+          "Topics": [
+            {
+              "TopicId": 992006,
+              "Title": "Project source and support",
+              "TypeIdentifier": "Link",
+              "Url": "https://github.com/khin101wastaken/brightspace-context"
+            }
+          ],
+          "Description": {
+            "Html": "<p>External links stay catalog-only. Locked files cannot be retrieved.</p>"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Demo: Research Methods",
+      "modules": [
+        {
+          "ModuleId": 991101,
+          "Title": "Experiment design",
+          "Modules": [],
+          "Topics": [
+            {
+              "TopicId": 992101,
+              "Title": "Designing a fair experiment",
+              "TypeIdentifier": "File",
+              "Url": "/demo/content/fair-experiment.pptx",
+              "LastModifiedDate": "2026-01-01T00:00:00Z"
+            }
+          ],
+          "Description": {
+            "Html": "<p>Read the slides. Compare the watering schedules while keeping soil, plants and sunlight comparable.</p>"
+          }
+        }
+      ]
+    }
+  ]
+}

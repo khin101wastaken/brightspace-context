@@ -1,37 +1,15 @@
-import {cp,mkdir,readFile,readdir,writeFile,lstat} from 'node:fs/promises';
+import {cp,mkdir,readFile,writeFile,lstat} from 'node:fs/promises';
 import {createHash,randomUUID} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {COMPANION_VERSION} from '../companion/version.js';
+import {validExtensionVersion,PAYLOAD_SOURCES,verifyChecksum,inventory,sourceMetadata,assertSourceUnchanged} from './build-common.js';
+export {PAYLOAD_SOURCES,compareWindowsVersions,verifyChecksum,inventory} from './build-common.js';
 
-export const PAYLOAD_SOURCES=['extension','companion','mcp','package.json','package-lock.json','LICENSE'];
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const windowsVersion=/^\d+\.\d+\.\d+(?:\.\d+)?$/;
-export function compareWindowsVersions(a,b) {
-  if(!windowsVersion.test(a) || !windowsVersion.test(b)) throw new Error('Invalid companion version.');
-  const left=a.split('.').map(Number),right=b.split('.').map(Number);
-  for(let i=0;i<4;i++) {
-    const difference=(left[i]??0)-(right[i]??0);
-    if(difference) return Math.sign(difference);
-  }
-  return 0;
-}
-export function verifyChecksum(bytes,expected) {
-  if(!/^[a-f0-9]{64}$/.test(expected) || hash(bytes)!==expected) throw new Error('Download checksum mismatch. Refusing to package the runtime.');
-}
-export async function inventory(directory,prefix='') {
-  const files=[];
-  for(const name of (await readdir(path.join(directory,prefix))).sort()) {
-    const relative=prefix?`${prefix}/${name}`:name,filename=path.join(directory,relative),stat=await lstat(filename);
-    if(stat.isSymbolicLink()) throw new Error(`Payload contains a symlink: ${relative}`);
-    if(stat.isDirectory()) files.push(...await inventory(directory,relative));
-    else if(stat.isFile()) files.push({path:relative,bytes:stat.size,sha256:hash(await readFile(filename))});
-    else throw new Error(`Unsupported payload entry: ${relative}`);
-  }
-  return files;
-}
 function run(command,args,options={}) {
   const result=spawnSync(command,args,{cwd:root,stdio:'inherit',windowsHide:true,...options});
   if(result.error) throw result.error;
@@ -49,10 +27,11 @@ async function download(url,destination,expected) {
 }
 export async function buildWindows() {
   if(process.platform!=='win32' || process.arch!=='x64') throw new Error('Build on Windows x64. Mac/Linux installers are not implemented.');
+  const provenance=sourceMetadata();
   const config=JSON.parse(await readFile(path.join(root,'packaging/windows/build-config.json')));
   const {version:extensionVersion}=JSON.parse(await readFile(path.join(root,'extension/manifest.json')));
   const version=COMPANION_VERSION;
-  if(!windowsVersion.test(version) || !/^\d+\.\d+\.\d+$/.test(extensionVersion)) throw new Error('Invalid application version.');
+  if(!windowsVersion.test(version) || !validExtensionVersion(extensionVersion)) throw new Error('Invalid application version.');
   const compiler=process.env.BRIGHTSPACE_ISCC || path.join(root,'.cache/build-tools/inno/ISCC.exe');
   await lstat(compiler).catch(()=>{throw new Error('Inno Setup compiler not found. Set BRIGHTSPACE_ISCC to ISCC.exe. See docs/WINDOWS-INSTALLER.md.');});
   const npm=process.env.npm_execpath;
@@ -91,12 +70,14 @@ export async function buildWindows() {
   guide=guide.replace('sha256-PLACEHOLDER',`sha256-${createHash('sha256').update('\n'+script).digest('base64')}`);
   await writeFile(path.join(payload,'SETUP.html'),guide);
   const files=await inventory(payload);
-  await writeFile(path.join(payload,'PAYLOAD.json'),JSON.stringify({version,extensionVersion,platform:'windows-x64',nodeVersion:config.nodeVersion,nodeArchiveSha256:config.nodeSha256,files},null,2)+'\n');
+  await writeFile(path.join(payload,'PAYLOAD.json'),JSON.stringify({version,extensionVersion,platform:'windows-x64',...provenance,nodeVersion:config.nodeVersion,nodeArchiveSha256:config.nodeSha256,files},null,2)+'\n');
+  assertSourceUnchanged(provenance);
   run(compiler,['/Q',`/DPayloadDir=${payload}`,`/DReleaseDir=${release}`,`/DAppVersion=${version}`,path.join(root,'packaging/windows/installer.iss')]);
   const artifact=path.join(release,`BrightspaceContext-${version}-windows-x64-setup.exe`);
   const checksum=hash(await readFile(artifact));
+  assertSourceUnchanged(provenance);
   await writeFile(artifact+'.sha256',`${checksum}  ${path.basename(artifact)}\n`);
-  await writeFile(path.join(release,'latest-build.json'),JSON.stringify({version,extensionVersion,artifact,payload,sha256:checksum},null,2)+'\n');
+  await writeFile(path.join(release,'latest-build.json'),JSON.stringify({version,extensionVersion,platform:'windows-x64',...provenance,nodeVersion:config.nodeVersion,nodeArchiveSha256:config.nodeSha256,artifact,artifactName:path.basename(artifact),payload,sha256:checksum},null,2)+'\n');
   console.log(`Installer: ${artifact}\nSHA-256: ${checksum}\nPayload: ${payload}`);
   return {artifact,payload};
 }

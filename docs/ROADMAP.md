@@ -1,8 +1,8 @@
 # Brightspace Context - Development Roadmap
 
-The unlisted Chrome extension 0.10.0 beta and Windows companion 0.10.1 beta are available from the public setup guide. The companion adds encrypted file retrieval and reading in Codex, tray controls and guided setup. The publisher reports successful runs on two additional Windows computers. Read-only announcements and assignments passed signed-in NYU testing in the local Windows beta. The next implementation milestone is an Apple silicon macOS companion. Grades are outside this scope. Calendar, Linux and additional schools remain later work.
+About three people independently used the published extension for roughly a month with few issues. The publisher also confirmed Windows setup works. The public versions are Chrome 0.10.0, Windows 0.10.1 and Apple silicon preview 0.10.1.3. Next, test a signed-in NYU workflow on Apple silicon and compare it with Windows using matching 0.10.1.4 development builds. Grades are outside scope. Calendar, Linux and additional schools remain later work.
 
-**18 done | 4 in_progress | 2 next | 3 planned | 0 research | 9 deferred**
+**19 done | 6 in_progress | 1 next | 2 planned | 0 research | 9 deferred**
 
 > Editable source: [roadmap.json](roadmap.json). Reusable structure: [roadmap.schema.json](roadmap.schema.json). Regenerate with `npm run roadmap`.
 
@@ -35,19 +35,20 @@ flowchart TB
   end
   subgraph p_release["03 / Desktop beta and distribution"]
     direction LR
-    m_pilot["PLANNED<br/>Small NYU student pilot"]:::planned
+    m_pilot["DONE<br/>Published extension pilot"]:::done
     m_desktop_release["IN PROGRESS<br/>Accessible desktop release"]:::in_progress
     m_store_assets["DONE<br/>Store ZIP + public privacy policy"]:::done
     m_beta_bundle["DONE<br/>0.10.0 beta: freeze, bundle + acceptance"]:::done
     m_store_listing["DONE<br/>Chrome Web Store listing published"]:::done
-    m_store_install["NEXT<br/>Verify Chrome Web Store installation"]:::next
+    m_store_install["IN PROGRESS<br/>Clean-profile store and Hosted demo check"]:::in_progress
     m_review_demo["DONE<br/>Fictional LMS for reviewer testing"]:::done
   end
   subgraph p_expansion["04 / Course activity and macOS"]
     direction LR
     m_announcements["DONE<br/>Read course announcements in MCP"]:::done
     m_assignments["DONE<br/>Read assignment instructions and attachments in MCP"]:::done
-    m_macos["NEXT<br/>macOS companion for NYU students"]:::next
+    m_macos["IN PROGRESS<br/>macOS companion for NYU students"]:::in_progress
+    m_paired_pilot["NEXT<br/>Signed-in Mac pilot and Windows comparison"]:::next
   end
   subgraph p_web["Deferred / Hosted course-data access"]
     direction LR
@@ -71,10 +72,10 @@ flowchart TB
   m_retrieval --> m_lifecycle
   m_retrieval --> m_controls
   m_retrieval --> m_hardening
-  m_onboarding --> m_pilot
+  m_onboarding --> m_desktop_release
   m_controls --> m_pilot
   m_controls -.-> m_account_switching
-  m_hardening --> m_pilot
+  m_hardening --> m_desktop_release
   m_pilot --> m_desktop_release
   m_desktop_release -.-> m_web_handoff
   m_web_handoff --> m_remote_bridge
@@ -96,7 +97,7 @@ flowchart TB
   m_store_assets --> m_store_listing
   m_store_listing --> m_store_install
   m_store_listing --> m_onboarding
-  m_store_install --> m_pilot
+  m_store_install --> m_desktop_release
   m_installer -.-> m_claude
   m_catalog --> m_catalog_sync
   m_retrieval --> m_catalog_sync
@@ -115,6 +116,11 @@ flowchart TB
   m_retrieval --> m_assignments
   m_announcements -.-> m_macos
   m_assignments -.-> m_macos
+  m_store_listing --> m_pilot
+  m_pilot --> m_paired_pilot
+  m_assignments --> m_paired_pilot
+  m_announcements --> m_paired_pilot
+  m_paired_pilot --> m_desktop_release
   classDef done fill:#e8f5ee,stroke:#319465,color:#164b33,stroke-width:1.5px;
   classDef in_progress fill:#e0f2fe,stroke:#0284c7,color:#075985,stroke-width:2px;
   classDef next fill:#ede9fe,stroke:#7c3aed,color:#4c1d95,stroke-width:3px;
@@ -214,6 +220,7 @@ Evidence:
 - 80 local tests passed, including full PPTX and DOCX browser-worker/MCP flows.
 - The final Windows payload passed PDF/PPTX/DOCX handoff checks using its bundled runtime.
 - The real Adolescence and Peers Fall 26 CC deck is recognized as a supported PPTX. The user separately confirmed live PPTX reading on November 6; the acceptance report did not name the tested deck.
+- The development build can also transfer other originals up to 50 MiB. The Windows test suite exercises ZIP, Python and notebook files, including access checks and exact original bytes.
 
 Prerequisites: Bounded local document cache.
 
@@ -284,6 +291,7 @@ Evidence:
 - The public guide starts with Chrome Web Store installation and includes Hosted demo instructions.
 - Companion 0.10.1 offers Connect to Codex in its dashboard, with manual setup available for other local MCP clients.
 - November 24, 2026: the publisher reported successful runs on a friend's Windows computer and on a second desktop of their own. The report did not specify a clean browser profile, an unaided install or each retrieval step.
+- The publisher confirmed the Windows setup works. A controlled fresh-account test and full reboot remain separate checks.
 
 Prerequisites: Windows installer preview; Chrome Web Store listing published.
 
@@ -352,6 +360,7 @@ Evidence:
 - Live desktop PDF text reading is confirmed through the actual connector, including complete continuation across two responses.
 - A real DOCX syllabus was read through the connector and installed-runtime checks; its original checksum and grading text were verified.
 - November 6, 2026: user confirmed that live PPTX reading works. The tested deck title was not specified; this does not claim the named example deck, Claude or every desktop client was tested.
+- Packaged tests render a PDF page and a PowerPoint slide to PNG in memory. A real signed-in Mac pilot is still needed.
 
 Prerequisites: PDF / PPTX / DOCX transport.
 
@@ -388,16 +397,19 @@ Evidence:
 
 ## 03 / Desktop beta and distribution
 
-### Small NYU student pilot - PLANNED
+### Published extension pilot - DONE
 
-Invite 3-5 classmates with different courses to try the single-account Windows and Chrome workflow. Observe setup and retrieval and collect consented, redacted bug reports.
+Confirm independent use of the published extension over several weeks.
 
 Acceptance:
 
-- Participants complete setup and retrieve/read their own supported course files without developer assistance.
-- Pilot failures are recorded and resolved before broad distribution.
+- Several people use the published extension independently and report how it works in everyday use.
 
-Prerequisites: Verify fresh Windows setup and Codex; Retrieval and cache controls; Release reliability checks; Real client file-reading checks; Verify Chrome Web Store installation.
+Evidence:
+
+- December 26, 2026. The publisher reported about three friends using the published extension independently for roughly a month with few issues. The published feature set predates the 0.10.1.4 changes.
+
+Prerequisites: Retrieval and cache controls; Real client file-reading checks; Chrome Web Store listing published.
 
 ### Accessible desktop release - IN PROGRESS
 
@@ -413,7 +425,7 @@ Evidence:
 - The unlisted 0.10.0 Chrome extension, the public setup guide and the public 0.10.1 Windows companion are available.
 - Companion 0.10.1 packages the completed Windows changes. The publisher reported successful runs on two additional Windows computers.
 
-Prerequisites: Small NYU student pilot.
+Prerequisites: Verify fresh Windows setup and Codex; Release reliability checks; Published extension pilot; Clean-profile store and Hosted demo check; Signed-in Mac pilot and Windows comparison.
 
 ### Store ZIP + public privacy policy - DONE
 
@@ -465,7 +477,7 @@ Evidence:
 
 Prerequisites: Store ZIP + public privacy policy; Encrypted storage + explicit document handoff; Fictional LMS for reviewer testing; 0.10.0 beta: freeze, bundle + acceptance.
 
-### Verify Chrome Web Store installation - NEXT
+### Clean-profile store and Hosted demo check - IN PROGRESS
 
 Install from the published listing in a clean Chrome profile and verify Hosted demo using that installed copy.
 
@@ -477,6 +489,8 @@ Acceptance:
 Evidence:
 
 - Hosted demo passed with the final extracted extension ZIP. A clean install and demo run using the actual store listing remain pending.
+- The 0.10.1.4 development ZIP passed the same hosted demo test in a fresh Chromium profile without pairing.
+- Independent use of the published extension is confirmed. The clean-profile Hosted demo is a separate release check.
 
 Prerequisites: Chrome Web Store listing published.
 
@@ -527,7 +541,7 @@ Evidence:
 
 Prerequisites: On-demand desktop MCP retrieval.
 
-### macOS companion for NYU students - NEXT
+### macOS companion for NYU students - IN PROGRESS
 
 Package an Apple silicon pilot with the shared Node.js companion and MCP server, macOS Keychain protection, a native menu bar launcher and a pairing-code popup.
 
@@ -536,6 +550,27 @@ Acceptance:
 - On a separate Mac, a new user can install the companion, pair Chrome, connect Codex and read an uncached NYU file.
 - The menu bar opens the dashboard and setup guide, can show and copy the pairing code, and supports quitting the companion. The startup popup can be dismissed and remains readable during keyboard or pointer interaction.
 - Restart preserves pairing and encrypted cache access.
+
+Evidence:
+
+- The [public setup guide](https://brightspace-context.khin101.chatgpt.site/setup/) offers the ad hoc signed 0.10.1.3 preview for Apple silicon.
+- The [0.10.1.4 Mac workflow](https://github.com/khin101wastaken/brightspace-context/actions/runs/51882035555) verified a temporary Keychain, restart, menu bar process, packaged image readers and retrieval in Chromium using fictional courses. Signed-in NYU testing remains pending.
+
+### Signed-in Mac pilot and Windows comparison - NEXT
+
+Start on a separate Apple silicon Mac with the matching 0.10.1.4 companion and bundled extension. Repeat the same tasks with the updated Windows pair. Record versions and redacted issues.
+
+Acceptance:
+
+- Participants complete setup and retrieve/read their own supported course files without developer assistance.
+- Pilot failures are recorded and resolved before broad distribution.
+- Verify announcements, an assignment attachment, a notebook or ZIP, and a diagram from a PDF page or slide. Confirm pairing and a cache hit after restart.
+
+Evidence:
+
+- The [Apple silicon preview](https://github.com/khin101wastaken/brightspace-context/actions/runs/51992498510) at ded2a66 passed automated tests on Avrea macOS 26 with fictional courses. Real NYU access on Mac and feedback on the updated Windows pair remain open.
+
+Prerequisites: Published extension pilot; Read assignment instructions and attachments in MCP; Read course announcements in MCP.
 
 ## Deferred / Hosted course-data access
 

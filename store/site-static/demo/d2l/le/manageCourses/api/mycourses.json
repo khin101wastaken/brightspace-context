@@ -1,0 +1,15 @@
+{
+  "Courses": [
+    {
+      "OrgUnitId": 990101,
+      "Name": "Demo: Urban Garden Lab",
+      "TypeId": 3
+    },
+    {
+      "OrgUnitId": 990102,
+      "Name": "Demo: Research Methods",
+      "TypeId": 3
+    }
+  ],
+  "Bookmark": null
+}

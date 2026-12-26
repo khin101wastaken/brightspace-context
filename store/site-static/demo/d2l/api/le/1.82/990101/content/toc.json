@@ -1,0 +1,59 @@
+{
+  "Modules": [
+    {
+      "ModuleId": 991001,
+      "Title": "Fieldwork",
+      "Modules": [
+        {
+          "ModuleId": 991002,
+          "Title": "Week 1: Observation",
+          "Modules": [],
+          "Topics": [
+            {
+              "TopicId": 992001,
+              "Title": "Urban garden field guide",
+              "TypeIdentifier": "File",
+              "Url": "/demo/content/field-guide.pdf",
+              "LastModifiedDate": "2026-01-01T00:00:00Z"
+            },
+            {
+              "TopicId": 992002,
+              "Title": "Observation worksheet",
+              "TypeIdentifier": "File",
+              "Url": "/demo/content/observation-worksheet.docx",
+              "LastModifiedDate": "2026-01-01T00:00:00Z"
+            },
+            {
+              "TopicId": 992004,
+              "Title": "Locked sample reading",
+              "TypeIdentifier": "File",
+              "Url": "/demo/content/field-guide.pdf",
+              "LastModifiedDate": "2026-01-01T00:00:00Z",
+              "IsLocked": true
+            }
+          ]
+        }
+      ],
+      "Topics": [],
+      "Description": {
+        "Html": "<p>Start with the field guide, then complete the observation worksheet.</p>"
+      }
+    },
+    {
+      "ModuleId": 991003,
+      "Title": "Reference links",
+      "Modules": [],
+      "Topics": [
+        {
+          "TopicId": 992006,
+          "Title": "Project source and support",
+          "TypeIdentifier": "Link",
+          "Url": "https://github.com/khin101wastaken/brightspace-context"
+        }
+      ],
+      "Description": {
+        "Html": "<p>External links stay catalog-only. Locked files cannot be retrieved.</p>"
+      }
+    }
+  ]
+}

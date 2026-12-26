@@ -8,20 +8,28 @@ import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
 import {createCompanion} from '../companion/server.js';
 import {officeFixture} from './office-fixture.js';
 import {pdfFixture} from './pdf-fixture.js';
+import {PNG} from 'pngjs';
+import {diagramPdf,diagramDeck} from './visual-fixture.js';
+import {assignmentAttachmentUrl,assignmentUrl} from '../extension/activity-protocol.js';
 
-test('STDIO Office pages are complete; browser links serve exact encrypted-cache originals with no plaintext exports',async t=>{
+async function handoff(t) {
   const root=path.resolve('.cache/tests');await mkdir(root,{recursive:true});const directory=await mkdtemp(path.join(root,'brightspace-handoff-'));
   const app=await createCompanion({directory,port:0,pairingCode:'123456789a'});
   const client=new Client({name:'document-handoff-test',version:'1'}),transport=new StdioClientTransport({command:process.execPath,args:[path.resolve('mcp/start.js')],env:{BRIGHTSPACE_CACHE_DIR:directory,BRIGHTSPACE_COMPANION_PORT:String(app.server.address().port)},stderr:'pipe'});
   t.after(async()=>{await client.close();await app.close();if(!directory.startsWith(root+path.sep) || !path.basename(directory).startsWith('brightspace-handoff-'))throw new Error('Unsafe cleanup.');await rm(directory,{recursive:true,force:true});});
   const origin=`chrome-extension://${'a'.repeat(32)}`,pair=()=>fetch(app.url+'/v1/pair',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({code:'123456789a'})}).then(r=>r.json());
   const pairing=await pair(),meta={courseId:'100',topicId:'10',title:'Course syllabus',courseTitle:'Course',modulePath:[],sourceUrl:'https://brightspace.nyu.edu/content/enforced/100/syllabus.docx',lastModifiedAt:null};
+  await client.connect(transport);
+  const call=async(name,args={})=>{const result=await client.callTool({name,arguments:args});assert.notEqual(result.isError,true,result.content[0].text);return JSON.parse(result.content[0].text);};
+  return {directory,app,client,origin,pair,pairing,meta,call};
+}
+
+test('STDIO Office pages are complete; browser links serve exact encrypted-cache originals with no plaintext exports',async t=>{
+  const {directory,app,client,origin,pair,pairing,meta,call}=await handoff(t);
   const original='Introduction. '.repeat(4000)+'Grade cutoffs: A 95–100%; A- 90–94%.';
   const bytes=officeFixture('docx',original),saved=await app.cache.put(meta,bytes);
   const demoBytes=officeFixture('docx','Fictional demo text'),demoSaved=await app.demo.cache.put({...meta,sourceUrl:'http://127.0.0.1:47653/demo/content/100/syllabus.docx'},demoBytes);
   assert.equal(saved.id,demoSaved.id,'provider isolation must work even when topic IDs collide');
-  await client.connect(transport);
-  const call=async(name,args={})=>{const result=await client.callTool({name,arguments:args});assert.notEqual(result.isError,true,result.content[0].text);return JSON.parse(result.content[0].text);};
   let offset=0,text='',pages=0,sha256;do {const page=await call('read_document_text',{id:saved.id,offset,limit:8000,...(sha256?{sha256}:{})});assert.equal(page.temporaryFileCreated,false);assert.equal(page.encryptedAtRest,true);sha256=page.sha256;text+=page.text;offset=page.nextOffset;pages++;}while(offset!==null);
   assert.equal(text,original);assert.ok(pages>5);assert.match(text,/A- 90–94%/);
   const resource=await client.readResource({uri:`brightspace-cache://documents/${saved.id}`});assert.deepEqual(Buffer.from(resource.contents[0].blob,'base64'),bytes);
@@ -44,4 +52,60 @@ test('STDIO Office pages are complete; browser links serve exact encrypted-cache
   const changed=await client.callTool({name:'read_document_text',arguments:{id:saved.id,offset:8000,sha256}});assert.equal(changed.isError,true);assert.match(changed.content[0].text,/changed/);
   await pair();assert.equal((await fetch(demoLink.downloadUrl)).status,404,'re-pairing invalidates outstanding links');
   assert.equal(createHash('sha256').update(bytes).digest('hex'),sha256);
+});
+
+test('STDIO returns the requested image and citation from the right provider without a plaintext export', async t=>{
+  const {app,client,directory,meta,call}=await handoff(t);
+  const deck=await app.cache.put({...meta,sourceUrl:'https://brightspace.nyu.edu/content/enforced/100/layout.pptx'},diagramDeck());
+  const demo=await app.demo.cache.put({...meta,sourceUrl:'http://127.0.0.1:47653/demo/content/100/diagram.pdf'},diagramPdf());
+  const attachment=await app.cache.put({...meta,title:'Chart.pdf',assignmentId:'27',sourceUrl:assignmentAttachmentUrl('100','27','10')},diagramPdf());
+  assert.equal(deck.id,demo.id,'same topic in different libraries');
+  const image=async (id,provider,page,unit)=>{
+    const info=await call('get_cached_document',{id,provider});
+    assert.equal(info.visualReadingSupported,true);
+    assert.match(info.readingRequired,/read_document_image/);
+    const text=await call('read_document_text',{id,provider});
+    assert.equal(text.visualReadingSupported,true);
+    const result=await client.callTool({name:'read_document_image',arguments:{id,provider,page,sha256:text.sha256}});
+    assert.notEqual(result.isError,true,result.content[0].text);
+    assert.deepEqual(result.content.map(c=>c.type),['text','image']);
+    const [description,picture]=result.content,details=JSON.parse(description.text);
+    assert.equal(picture.mimeType,'image/png');
+    const png=PNG.sync.read(Buffer.from(picture.data,'base64'));
+    assert.equal(png.width,details.width);
+    assert.equal(png.height,details.height);
+    assert.equal(details.page,page);
+    assert.equal(details.unit,unit);
+    assert.equal(details.provider,provider);
+    assert.equal(details.sha256,text.sha256);
+    assert.equal(details.sourceUrl,info.sourceUrl);
+    assert.equal(details.temporaryFileCreated,false);
+    assert.equal(details.encryptedAtRest,true);
+    assert.equal(details.localPath,undefined);
+    assert.equal(details.png,undefined);
+    assert.ok(description.text.length<2000);
+    return {details,picture};
+  };
+  const slide=await image(deck.id,'nyu',1,'slide');
+  const page=await image(demo.id,'demo',2,'page');
+  assert.notEqual(slide.details.sha256,page.details.sha256);
+  assert.notEqual(slide.picture.data,page.picture.data);
+  const file=await image(attachment.id,'nyu',2,'page');
+  assert.equal(file.details.sourceUrl,assignmentUrl('100','27'));
+  assert.equal(file.picture.data,page.picture.data);
+  const fails=async (args,message)=>{
+    const result=await client.callTool({name:'read_document_image',arguments:args});
+    assert.equal(result.isError,true);
+    assert.deepEqual(result.content.map(c=>c.type),['text']);
+    assert.match(result.content[0].text,message);
+  };
+  await fails({id:deck.id,page:1,sha256:page.details.sha256},/changed/);
+  await fails({id:deck.id,page:1,path:'other'},/parameter/);
+  await fails({id:deck.id,page:0},/1-based/);
+  await fails({id:deck.id,page:1,provider:'other'},/source|provider/i);
+  const word=await app.cache.put(meta,officeFixture('docx'));
+  assert.equal((await call('get_cached_document',{id:word.id})).visualReadingSupported,false);
+  await fails({id:word.id,page:1},/PDF and PPTX/);
+  assert.equal((await readdir(directory)).some(n=>n.endsWith('.png')),false);
+  assert.deepEqual(await readdir(path.join(directory,'temporary-exports')),[]);
 });

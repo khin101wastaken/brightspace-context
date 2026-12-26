@@ -6,6 +6,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {runInNewContext} from 'node:vm';
 import {PAYLOAD_SOURCES,compareWindowsVersions,inventory,verifyChecksum} from '../scripts/build-windows.js';
+import {validExtensionVersion} from '../scripts/build-common.js';
 import {codexSetup} from '../companion/codex-setup.js';
 import {parse} from 'smol-toml';
 
@@ -17,6 +18,10 @@ test('runtime checksum rejects modified bytes and malformed expected hashes',()=
   assert.doesNotThrow(()=>verifyChecksum(bytes,digest));
   assert.throws(()=>verifyChecksum(Buffer.from('modified'),digest),/checksum mismatch/);
   assert.throws(()=>verifyChecksum(bytes,''),/checksum mismatch/);
+});
+test('Chrome metadata accepts public versions and local revisions within Chrome component limits',()=>{
+  for(const version of ['0.10.0','0.10.1.4','0.10.2','1.0.0.65535']) assert.equal(validExtensionVersion(version),true);
+  for(const version of ['0.0.0','0.10.01','0.10.0.65536','0.10.1.1.2','0.10.2 beta',null]) assert.equal(validExtensionVersion(version),false);
 });
 test('Windows upgrade order compares local revisions separately from public releases',()=>{
   assert.equal(compareWindowsVersions('0.10.0','0.10.0.1'),-1);

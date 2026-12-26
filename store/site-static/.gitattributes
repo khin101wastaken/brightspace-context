@@ -1,0 +1,5 @@
+# The site lives in a separate checkout. Preserve PDF byte offsets and download checksums.
+demo/content/* binary
+downloads/*.part* binary
+downloads/*.exe binary
+downloads/*.dmg binary
