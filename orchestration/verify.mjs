@@ -50,7 +50,8 @@ export function verify(m, base, edits) {
       if (r.status !== 0)
         return { passed: false, output: r.stderr || 'Syntax check failed ' + file };
     }
-    const r = run(['--test', '--test-isolation=none', '--test-reporter=tap', ...tests]);
+    // Node 22 requires the experimental spelling, also supported on Node 24.
+    const r = run(['--test', '--experimental-test-isolation=none', '--test-reporter=tap', ...tests]);
     const output = (r.stdout ?? '') + (r.stderr ?? '');
     const passed =
       r.status === 0 &&
