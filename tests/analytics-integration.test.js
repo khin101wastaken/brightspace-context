@@ -17,6 +17,7 @@ test('a paired MCP image read reaches only the opted-in daily aggregate', {timeo
   const {env,database,close} = createAnalyticsFixture();
   t.after(close);
   const reports = [];
+  let offline = false;
   const endpoint = 'https://metrics.example/v1/daily';
   const managementToken = 'b'.repeat(64);
   const app = await createCompanion({
@@ -24,6 +25,7 @@ test('a paired MCP image read reaches only the opted-in daily aggregate', {timeo
     analyticsOptions:{
       endpoint, version:'0.10.1.4', platform:'win32', now:() => clock,
       fetcher:async (url, init) => {
+        if (offline) throw new Error('Synthetic reporting outage');
         const request = new Request(url, init);
         reports.push({url:request.url, method:request.method, body:await request.clone().json()});
         return worker.fetch(request, env);
@@ -40,10 +42,11 @@ test('a paired MCP image read reaches only the opted-in daily aggregate', {timeo
     body:JSON.stringify({code:'123456789a'}),
   });
   assert.ok(pair.ok);
+  const original = diagramPdf();
   const {id} = await app.cache.put({
     courseId:'100', topicId:'10', title:'Private diagram', courseTitle:'Private course', modulePath:[],
     sourceUrl:'https://brightspace.nyu.edu/content/enforced/100/syllabus.pdf', lastModifiedAt:null,
-  }, diagramPdf());
+  }, original);
   const library = new LocalLibrary(directory, app.server.address().port);
   const notice = new Promise(resolve => {
     app.server.on('request', (req,res) => {
@@ -65,6 +68,13 @@ test('a paired MCP image read reaches only the opted-in daily aggregate', {timeo
   await app.analytics.flush();
   assert.deepEqual(reports, []);
   clock += 86400000;
+  offline = true;
+  assert.equal((await app.analytics.flush()).reason, 'network-error');
+  const resource = await library.readResource((await library.get(id)).uri);
+  assert.deepEqual(Buffer.from(resource.contents[0].blob, 'base64'), Buffer.from(original));
+  assert.equal(reports.length, 0);
+  offline = false;
+  clock += 5 * 60_000;
   assert.equal((await app.analytics.flush()).sent, true);
   assert.equal(reports.length, 1);
   const row = database.prepare('SELECT * FROM daily_usage').get();

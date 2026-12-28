@@ -10,10 +10,12 @@ As of December 26, 2026, the [setup guide](https://brightspace-context.khin101.c
 - [x] Test the Apple silicon app on the macOS runner with a temporary Keychain, Chromium pairing, sample retrieval, restart and visual reading.
 - [x] Load the development ZIP in a clean Chromium profile with no pairing. Open the hosted demo, sync two courses, find the east gate note and download the sample PDF.
 - [x] Published pilot. The publisher reports about three independent users for roughly a month with few issues and confirms the Windows setup works.
-- [ ] Prioritize the [signed-in Apple silicon pilot](MACOS-INSTALLER.md#signed-in-physical-mac-acceptance). Use the matching development extension and companion. Read an NYU assignment attachment and a diagram, then restart and confirm cache access.
-- [ ] Repeat with the updated Windows pair. Check announcements, a ZIP or notebook, and PDF or slide images. Record any differences and resolve blockers.
-- [ ] Check fresh Windows onboarding, launch at sign-in after reboot and recovery from an expired session.
-- [ ] Verify the analytics setting defaults off on both platforms. If offering reporting, check the configured endpoint, secrets, rate limits, retention and opt-out with synthetic data. Publish the updated consent and privacy disclosures before collecting pilot data. Test retrieval with the service unavailable.
+- [ ] After the desktop redesign, run the [signed-in Apple silicon pilot](MACOS-INSTALLER.md#signed-in-physical-mac-acceptance). Use the matching development extension and companion. Read an NYU assignment attachment and a diagram, then restart and confirm cache access.
+- [x] Windows 0.10.1.8 and Chrome 0.10.1.4 local passed announcements, sign-in recovery, semester sync, fresh notebook retrieval, cache reuse and slide inspection. See [Phase 1 evidence](HANDOFF.md#phase-1-acceptance--december-27).
+- [x] Verify packaged onboarding with a synthetic browser and empty Codex profile. Confirm the Windows startup command matches the installed application.
+- [ ] Walk through first-run setup and verify actual launch at sign-in after reboot.
+- [x] Test default-off analytics, outage recovery, opt-out, cache access during outages, rate limits and retention with synthetic data.
+- [ ] Confirm native defaults on both release packages. Verify deployment configuration, secrets and cleanup schedule before rollout. Publish matching consent and privacy disclosures before collecting pilot data.
 - [ ] Select the public version, update both components and remove the local label. Use the [submission draft](../store/SUBMISSION.md) to check the listing, data disclosures and reviewer instructions.
 - [ ] Build and test both desktop packages from one clean release commit. Verify their checksums, signing status and installation instructions. Exercise the generated site before deployment.
 - [ ] Publish the matching policy, setup and reviewer guide. Confirm both live download hashes and sample files. Keep the guide clear about which features require the updated extension.
