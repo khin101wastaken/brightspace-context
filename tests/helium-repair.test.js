@@ -38,7 +38,7 @@ for (const mode of ['fix', 'still-broken', 'scope', 'disabled', 'over-budget', '
       fs.mkdirSync(path.dirname(p), { recursive: true });
       fs.writeFileSync(p, s);
     };
-    for (const f of ['scope', 'lead', 'policy', 'verify', 'run'])
+    for (const f of ['scope', 'lead', 'policy', 'verify', 'run', 'context'])
       put(f + '.mjs', fs.readFileSync(new URL('../orchestration/' + f + '.mjs', import.meta.url)));
     put(
       'usage.mjs',

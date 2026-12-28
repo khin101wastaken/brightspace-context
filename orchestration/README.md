@@ -1,7 +1,7 @@
 # Helium worker runs
 
 From the project root, use Node 22+, Git, signed-in Codex and agy CLIs.
-Run `node orchestration/run.mjs begin` before planning. Save the session ID.
+Run `node orchestration/run.mjs begin --context` before planning to include local Codex startup measurements. Save the session ID.
 Use `node orchestration/run.mjs usage` for a spot check.
 
 Write a local plan under .cache/ (see smoke.json for a paid synthetic example).
@@ -21,7 +21,19 @@ Reports show account-wide percentage points consumed for 300 and 10080 minutes. 
 
 The integration gate checks final files, not every attempted operation. Extra files, changed context, missing outputs, deletions, links, and failures reject the batch. The CLI sandbox and prompt are not a hardened VM. Use a trusted checkout and local cache. No automatic test execution of worker code.
 
-Offline checks: `node --test tests/helium-orchestration.test.js`.
+## Reading the meter
+
+Plain `begin` measures CLI snapshots only. With `begin --context`, the meter also reads the current Codex thread's local session file using CODEX_THREAD_ID under CODEX_HOME (default ~/.codex). Only timestamps, token counts and account quota counters enter the ignored session report. The meter sends no session content to workers. Missing or ambiguous logs leave startup coverage unavailable. Use plain `begin` when local session access is inappropriate.
+
+Run `node orchestration/run.mjs end SESSION_ID` in the same turn. It checks again for delayed events. Adding `--context` after the ID can recover counters for a plain start in the same turn. A different turn cannot supply the original first sample.
+
+- `points` covers begin to end. `context.input` shows the first reported input total, cached and uncached tokens when available. Token counts do not establish quota charges.
+- `previousToFirst` covers the prior turn's last Codex sample through the first reported sample. `firstToBegin` shows later startup work or flags a late first sample. `previousToBegin` covers the full gap before the opening snapshot.
+- `previousToEnd` includes that gap and the metered run. Never add these overlapping figures. Delayed updates, time between turns and unrelated activity can affect them. A reset invalidates comparisons across windows.
+- Gemini's idle five-hour reset sometimes moves with the clock. Two full readings count as zero observed change only when both resets track sample time plus five hours within one minute and the original window is still open. Other changed resets remain flagged. Inspect raw endpoints in the final JSON.
+- If a provider is missing, run `node orchestration/run.mjs usage`. Look for sanitized failure codes and a sandbox hint. Check CLI installation, account access or approved network permissions as indicated. Retry the read-only query in an approved environment before starting a new meter. The runner never elevates itself. Missing quota still blocks worker dispatch.
+
+Offline checks: `node --test tests/helium*.test.js`.
 
 ## Helium-led work
 

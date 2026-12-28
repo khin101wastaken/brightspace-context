@@ -23,7 +23,7 @@ for (const success of [true, false])
       const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'lead-check-'));
       t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
       const put = (name, data) => fs.writeFileSync(path.join(cwd, name), data);
-      for (const file of ['scope', 'lead', 'verify', 'run', 'policy'])
+      for (const file of ['scope', 'lead', 'verify', 'run', 'policy', 'context'])
         put(
           file + '.mjs',
           fs.readFileSync(new URL('../orchestration/' + file + '.mjs', import.meta.url)),

@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { snapshot, changes } from './usage.mjs';
+import { currentTurn, contextReport } from './context.mjs';
 import { validate, read, put, hash, audit } from './scope.mjs';
 
 import { verify, testList, dependencies } from './verify.mjs';
@@ -295,7 +296,7 @@ async function run(plan, log, leadDir) {
   for (const provider of ['codex', 'gemini'])
     for (const window of [300, 10080])
       if (!(report.before[provider]?.[window]?.remaining > 0))
-        throw Error('Missing or depleted quota ' + provider);
+        throw Error('Missing or depleted quota ' + provider + ': ' + (report.before.errors?.[provider] ?? window));
   report.status = 'running';
   save();
   const jobs = await Promise.allSettled(
@@ -396,18 +397,31 @@ function inspect(id, apply) {
 }
 async function session(start, id) {
   if (start) {
+    const before = await snapshot();
+    const turn = id === '--context' ? await currentTurn(before.at) : undefined;
     id = randomUUID();
     fs.mkdirSync(cache, { recursive: true });
-    put(cache, id + '.json', JSON.stringify({ before: await snapshot() }));
+    put(cache, id + '.json', JSON.stringify({ before, turn }));
     console.log(id);
+    if (before.errors) console.error('Quota diagnostics', before.errors, before.hint ?? '');
+    if (turn?.unavailable) console.error('Context unavailable:', turn.unavailable);
     return;
   }
   if (!/^[0-9a-f-]{36}$/.test(id)) throw Error('Invalid session');
-  const { before } = JSON.parse(fs.readFileSync(path.join(cache, id + '.json')));
+  const { before, turn } = JSON.parse(fs.readFileSync(path.join(cache, id + '.json')));
   const after = await snapshot(),
     points = changes(before, after);
-  put(cache, id + '.final.json', JSON.stringify({ before, after, points }, null, 2));
+  let context;
+  if (turn || digest === '--context') {
+    const latest = await currentTurn(after.at);
+    const sameTurn = latest.started && latest.started <= before.at &&
+      (!turn?.started || turn.started === latest.started);
+    context = contextReport(sameTurn ? latest : turn ?? { unavailable: 'turn-mismatch' }, before, after);
+  }
+  put(cache, id + '.final.json', JSON.stringify({ before, after, points, context }, null, 2));
   console.log(points);
+  if (before.errors || after.errors) console.error('Quota diagnostics', { begin: before.errors, end: after.errors });
+  if (context) console.log('Codex account samples (overlap, do not sum)', context);
 }
 try {
   if (cmd === 'resume-review') await resumeReview(arg);
@@ -449,7 +463,8 @@ async function lead(m) {
   try {
     for (const provider of ['codex', 'gemini'])
       for (const w of [300, 10080])
-        if (!(log.before[provider]?.[w]?.remaining > 0)) throw Error('Quota unavailable');
+        if (!(log.before[provider]?.[w]?.remaining > 0))
+          throw Error('Quota unavailable: ' + provider + ' ' + (log.before.errors?.[provider] ?? w));
     base.set(agent.write[0], null);
     const edits = await worker(agent, base, log, leadModel);
     const raw = edits.get(agent.write[0]);
