@@ -11,21 +11,21 @@ jobs:
     needs: [windows, macos]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: brightspace-context-windows-x64-preview
           path: dist
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: brightspace-context-macos-arm64-preview
           path: dist
       - name: Verify both builds and prepare the setup downloads
         run: node scripts/prepare-public-download.js
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: brightspace-context-setup-preview
           path: sites/brightspace-context-privacy/dist

@@ -28,6 +28,6 @@ Real course functionality requires an authorized NYU Brightspace account with en
 
 ## Implementation notes
 
-All executable extension code ships inside the ZIP. The companion sends JSON, notifications and requested document bytes to the extension. Host access covers NYU Brightspace, loopback and the public demo site. The hosted endpoints serve only fictional course data and original sample files. There is no publisher-operated backend for real course content or application analytics. The extension ZIP and Windows companion installer are separate packages.
+All executable extension code ships inside the ZIP. The companion sends JSON, notifications and requested document bytes to the extension. Host access covers NYU Brightspace, loopback and the public demo site. The hosted endpoints serve only fictional course data and original sample files. Real course content stays outside publisher services. Optional daily usage reports are disabled by default and sent only by the desktop companion when configured and enabled. The extension ZIP and Windows companion installer are separate packages.
 
 Full setup: https://brightspace-context.khin101.chatgpt.site/setup/ . Public review guide: https://brightspace-context.khin101.chatgpt.site/review/ .

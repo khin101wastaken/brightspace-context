@@ -33,7 +33,7 @@ async function fixture(t,extension='pdf',original) {
   const sync=await fetch(app.url+'/v1/catalog/semesters',{method:'PUT',headers,body:JSON.stringify(catalog)});assert.equal(sync.status,200);
   let upstream=0,login=false,enabled=true;
   const fetcher=async(url,options={})=>{
-    if(url.startsWith('https://brightspace.nyu.edu/')) {upstream++;assert.equal(options.credentials,'include');assert.equal(options.redirect,'error');return login?new Response('<html>Login</html>',{headers:{'content-type':'text/html'}}):new Response(fileBytes,{headers:{'content-type':extension==='pdf'?format.mimeType:'application/octet-stream'}});}
+    if(url.startsWith('https://brightspace.nyu.edu/')) {upstream++;assert.equal(options.credentials,'include');assert.equal(options.redirect,'manual');return login?new Response('<html>Login</html>',{headers:{'content-type':'text/html'}}):new Response(fileBytes,{headers:{'content-type':extension==='pdf'?format.mimeType:'application/octet-stream'}});}
     return fetch(url.replace(COMPANION_URL,app.url),{...options,headers:{...options.headers,Origin:origin}});
   };
   class ChromeSocket extends WebSocket {constructor(url){super(url,{origin});}}

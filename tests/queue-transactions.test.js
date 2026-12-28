@@ -114,3 +114,37 @@ test('document leases can renew and reject stale tokens',async()=>{
   assert.equal((await requests.get(job.requestId)).state,'fetching');
   await assert.rejects(requests.progress({...job,leaseId:'a'.repeat(36)}),/lease expired/);
 });
+
+test('usage counts follow committed retrievals, failures and cache hits only',async()=>{
+  const f=fixture(), counts=[];
+  const requests=await f.open({analytics:{status:()=>({enabled:true}),record:kind=>counts.push(kind)}});
+  await requests.request(first);
+  const {job}=await requests.claim();
+  f.files.add(cacheId(job.metadata));
+  f.fail();
+  await assert.rejects(requests.finish(job),/Injected write failure/);
+  assert.deepEqual(counts,[]);
+  await requests.finish(job);
+  assert.equal((await requests.request(first)).source,'cache');
+  await requests.request(second);
+  const next=await requests.claim();
+  await requests.finish({...next.job,code:'FAILED'});
+  assert.deepEqual(counts,['retrieval','retrieval','cacheHit','failure']);
+});
+
+test('only committed successful file retrievals invite an undecided user',async()=>{
+  const f=fixture();
+  let invited=0;
+  const requests=await f.open({analytics:{status:()=>({enabled:false}),invite:()=>invited++}});
+  await requests.request(first);
+  const {job}=await requests.claim();
+  await requests.finish({...job,code:'FAILED'});
+  await requests.request(second);
+  const next=(await requests.claim()).job;
+  f.files.add(cacheId(next.metadata));
+  f.fail();
+  await assert.rejects(requests.finish(next),/Injected write failure/);
+  assert.equal(invited,0);
+  await requests.finish(next);
+  assert.equal(invited,1);
+});

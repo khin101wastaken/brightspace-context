@@ -6,6 +6,14 @@ The Chrome extension uses the browser's existing Brightspace session. It keeps t
 
 [Setup and desktop downloads](https://brightspace-context.khin101.chatgpt.site/setup/) · [Privacy policy](https://brightspace-context.khin101.chatgpt.site/) · [Roadmap](docs/ROADMAP.md) · [Release checklist](docs/RELEASE-CHECKLIST.md)
 
+## Optional usage reporting (development)
+
+Reporting is off by default. On Windows and macOS, the desktop companion collects and sends daily usage counts only after the user opts in through the local dashboard. Turning reporting off clears pending reports and the local installation ID. See the [analytics setup](analytics/README.md) and [privacy policy draft](store/privacy-policy.md).
+
+The companion uses the shared collector at `https://brightspace-context-analytics.brightspace-catalog-prototype.workers.dev/v1/daily` by default. To override it, set `BRIGHTSPACE_ANALYTICS_URL` to a full HTTPS URL ending in `/v1/daily` before launch. Set it to an empty string to disable reporting. Changing the endpoint requires fresh consent.
+
+The [private dashboard](https://brightspace-context-analytics.brightspace-catalog-prototype.workers.dev/admin) counts opted-in installations with recorded activity. Its counts cannot establish total users or Chrome installs.
+
 ## Published versions
 
 The [setup guide](https://brightspace-context.khin101.chatgpt.site/setup/) links to Chrome Web Store **0.10.0 beta**, Windows x64 companion **0.10.1 beta**, and the Apple silicon **0.10.1.3 preview**. The Windows tray and Mac menu bar provide access to the companion dashboard, guided Codex registration and cache controls.

@@ -1,0 +1,17 @@
+{
+  "goal": "Auto-dismiss only the Resources \"Download started\" notice after 5 seconds. Cancel or invalidate the old timer on every newer status, including a repeated download. Never clear later errors, other messages or per-file download states. Keep styling, text, download logic and permissions unchanged. Put a small exported timer helper in the existing file-downloads.js, wire it to resources.js, and add deterministic node:test coverage with fake timers for normal dismissal, repeated starts, stale callbacks, persistent errors and explicit clearing. Use one worker for these interdependent edits. No new dependencies.",
+  "read": [
+    "extension/sources.js",
+    "tests/file-downloads.test.js"
+  ],
+  "write": [
+    "extension/file-downloads.js",
+    "extension/resources.js",
+    "tests/download-banner.test.js"
+  ],
+  "tests": [
+    "tests/file-downloads.test.js",
+    "tests/download-banner.test.js"
+  ],
+  "reviewBudget": 1
+}

@@ -5,6 +5,7 @@ import {pairCompanion,companionStatus,cacheDocument,syncCatalog,retryLoginReques
 import {scanSemester} from './semester.js';
 import {listBrightspaceSemesters,listSemesterCourses,readCourseOutline} from './brightspace-client.js';
 import {createRetrievalWorker} from './retrieval-worker.js';
+import {createAutoSync} from './auto-sync.js';
 
 const rootStorage=createPrivateStorage({local:chrome.storage.local,session:chrome.storage.session,changed:chrome.storage.onChanged});
 // Injected download fallbacks need no access to persistent extension data.
@@ -33,7 +34,13 @@ if(chrome.alarms?.onAlarm && chrome.runtime.onStartup) {
     }});
   }
   retrievalWorker=workers.nyu;
-  chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name==='retrieval-reconnect') Promise.all(Object.values(workers).map(worker=>worker.connect())).catch(()=>{});});
+  const autoSync=createAutoSync({
+    storage:privateStorage,
+    getSource:async()=>{const {activeSource,autoCatalogSync}=await chrome.storage.local.get(['activeSource','autoCatalogSync']);return autoCatalogSync?(activeSource??'nyu'):null;},
+    busy:()=>Boolean(semesterTask),
+    sync:semesterId=>syncSemester({semesterId,provider:'nyu'}),
+  });
+  chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name==='retrieval-reconnect') {Promise.all(Object.values(workers).map(worker=>worker.connect())).catch(()=>{});autoSync.tick().catch(()=>{});}});
   const start=async()=>{await chrome.alarms.create('retrieval-reconnect',{periodInMinutes:1});await Promise.all(Object.values(workers).map(worker=>worker.connect()));};
   chrome.runtime.onStartup.addListener(()=>{start().catch(()=>{});});
   chrome.runtime.onInstalled.addListener(()=>{start().catch(()=>{});});

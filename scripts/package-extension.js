@@ -6,7 +6,7 @@ import {validExtensionVersion} from './build-common.js';
 import {zipSync,unzipSync,strFromU8} from 'fflate';
 
 export const EXTENSION_FILES=[
-  'manifest.json','background.js','brightspace-client.js','catalog.js','companion-client.js','course-api.js','activity-protocol.js','course-activity.js',
+  'manifest.json','background.js','auto-sync.js','brightspace-client.js','catalog.js','companion-client.js','course-api.js','activity-protocol.js','course-activity.js',
   'download.js','file-downloads.js','appearance.js','motion-settings.js','popup.css','popup.html','popup.js','resources.html','resources.js',
   'retrieval-worker.js','retrieval-protocol.js','semester.js','semester-picker.js','sync-progress.js','ui-motion.js','tab-context.js','rich-text.js','document-formats.js','search-highlight.js','product-links.js','private-storage.js','sources.js','source-picker.js','LICENSE','THIRD-PARTY-LICENSES.txt',
   ...[16,32,48,128].map(size=>`icons/icon-${size}.png`),

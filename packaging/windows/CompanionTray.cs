@@ -19,17 +19,29 @@ internal sealed class CompanionTray : ApplicationContext
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunName = "BrightspaceContextCompanion";
     private readonly string startupCommand = "\"" + Application.ExecutablePath + "\" --background";
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyIcon(IntPtr handle);
+
     private readonly EventWaitHandle activation;
     private readonly NotifyIcon icon;
+    private readonly Icon baseIcon;
+    private readonly bool ownsBaseIcon;
     private readonly ToolStripMenuItem open;
     private readonly ToolStripMenuItem showCode;
+    private readonly ToolStripMenuItem updateItem;
     private readonly ToolStripMenuItem startup;
     private readonly System.Windows.Forms.Timer timer;
     private readonly Process worker;
     private readonly string token;
     private volatile string address;
+    private volatile bool showInvitation;
+    private volatile bool browserPaired;
     private volatile string pairingCode;
     private volatile string error;
+    private string pendingUpdate;
+    private string availableUpdate;
+    private Icon updateIcon;
+    private bool announcedReady;
     private bool openWhenReady;
     private bool exiting;
     private StartupNotice notice;
@@ -86,8 +98,13 @@ internal sealed class CompanionTray : ApplicationContext
             var line = data.Data ?? "";
             var ready = Regex.Match(line, @"^Address: (http://127\.0\.0\.1:[0-9]+)$");
             var code = Regex.Match(line, @"^Pairing code: ([a-f0-9]{10})$");
+            var update = Regex.Match(line, @"\ADesktop update: ([0-9]{1,9}(?:\.[0-9]{1,9}){2,3})\z");
+            if (line == "Show usage invitation") showInvitation = true;
+            if (line == "Browser paired: yes") browserPaired = true;
             if (ready.Success) address = ready.Groups[1].Value;
             if (code.Success) pairingCode = code.Groups[1].Value;
+            if (line == "Desktop update: none") Interlocked.Exchange(ref pendingUpdate, "");
+            else if (update.Success) Interlocked.Exchange(ref pendingUpdate, update.Groups[1].Value);
         };
         worker.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs data)
         {
@@ -100,9 +117,11 @@ internal sealed class CompanionTray : ApplicationContext
         var menu = new ContextMenuStrip();
         open = new ToolStripMenuItem("Open controls", null, delegate { ShowControls(); }) { Enabled = false };
         showCode = new ToolStripMenuItem("Show pairing code", null, delegate { ShowPairingCode(); }) { Enabled = false };
+        updateItem = new ToolStripMenuItem("", null, delegate { OpenInBrowser(SetupGuideUrl); }) { Visible = false };
         startup = new ToolStripMenuItem("Launch at sign-in", null, delegate { ToggleStartup(); });
         menu.Items.Add(open);
         menu.Items.Add(showCode);
+        menu.Items.Add(updateItem);
         menu.Items.Add("Setup guide", null, delegate { OpenInBrowser(SetupGuideUrl); });
         menu.Items.Add(startup);
         menu.Items.Add(new ToolStripSeparator());
@@ -110,10 +129,11 @@ internal sealed class CompanionTray : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripLabel("Version " + Application.ProductVersion));
         menu.Opening += delegate { startup.Checked = StartupEnabled(); };
-        var trayIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
-        icon = new NotifyIcon { Icon = trayIcon, Text = Title + " (starting)", ContextMenuStrip = menu, Visible = true };
+        var extracted = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        ownsBaseIcon = extracted != null;
+        baseIcon = extracted ?? SystemIcons.Application;
+        icon = new NotifyIcon { Icon = baseIcon, Text = BuildTooltip(), ContextMenuStrip = menu, Visible = true };
         icon.DoubleClick += delegate { ShowControls(); };
-        bool announcedReady = false;
         timer = new System.Windows.Forms.Timer { Interval = 300 };
         timer.Tick += delegate
         {
@@ -127,6 +147,8 @@ internal sealed class CompanionTray : ApplicationContext
                 return;
             }
             if (activation.WaitOne(0)) openWhenReady = true;
+            string nextUpdate = Interlocked.Exchange(ref pendingUpdate, null);
+            if (nextUpdate != null) ApplyDesktopUpdate(nextUpdate.Length == 0 ? null : nextUpdate);
             if (address == null || pairingCode == null) return;
             bool firstReady = !announcedReady;
             if (firstReady)
@@ -134,12 +156,85 @@ internal sealed class CompanionTray : ApplicationContext
                 announcedReady = true;
                 open.Enabled = true;
                 showCode.Enabled = true;
-                icon.Text = Title + " (running)";
+                icon.Text = BuildTooltip();
             }
-            if (openWhenReady) ShowControls();
-            if (firstReady) ShowPairingCode();
+            if (showInvitation)
+            {
+                showInvitation = false;
+                openWhenReady = false;
+                OpenInBrowser(address + "/manage/?usage#" + token);
+            }
+            else if (openWhenReady) ShowControls();
+            if (firstReady && !browserPaired) ShowPairingCode();
         };
         timer.Start();
+    }
+
+    private void ApplyDesktopUpdate(string version)
+    {
+        if (String.Equals(version, availableUpdate, StringComparison.Ordinal)) return;
+        availableUpdate = version;
+        if (version == null)
+        {
+            updateItem.Visible = false;
+            updateItem.Text = "";
+            icon.Icon = baseIcon;
+        }
+        else
+        {
+            try { if (updateIcon == null) updateIcon = CreateUpdateIcon(baseIcon); } catch (Exception) { updateIcon = null; }
+            updateItem.Text = "Update available (" + version + ")";
+            updateItem.Visible = true;
+            icon.Icon = updateIcon ?? baseIcon;
+        }
+        icon.Text = BuildTooltip();
+    }
+
+    private string BuildTooltip()
+    {
+        if (availableUpdate != null)
+        {
+            string text = Title + " (update " + availableUpdate + ")";
+            return text.Length <= 63 ? text : Title + " (update available)";
+        }
+        return Title + (announcedReady ? " (running)" : " (starting)");
+    }
+
+    private static Icon CreateUpdateIcon(Icon source)
+    {
+        int width = Math.Max(16, source.Width);
+        int height = Math.Max(16, source.Height);
+        int size = Math.Min(width, height);
+        using (var bitmap = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+        {
+            using (var graphics = Graphics.FromImage(bitmap))
+            {
+                graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                graphics.Clear(Color.Transparent);
+                using (var copy = (Icon)source.Clone())
+                    graphics.DrawIcon(copy, new Rectangle(0, 0, width, height));
+                float diameter = Math.Max(5f, size * 0.34f);
+                float border = Math.Max(1f, size * 0.05f);
+                float outer = diameter + border * 2f;
+                float x = width - outer - 0.5f;
+                float y = 0.5f;
+                using (var ring = new SolidBrush(Color.White))
+                    graphics.FillEllipse(ring, x, y, outer, outer);
+                using (var fill = new SolidBrush(Color.FromArgb(217, 119, 6)))
+                    graphics.FillEllipse(fill, x + border, y + border, diameter, diameter);
+            }
+            IntPtr handle = bitmap.GetHicon();
+            if (handle == IntPtr.Zero) return null;
+            try
+            {
+                using (var temporary = Icon.FromHandle(handle))
+                    return (Icon)temporary.Clone();
+            }
+            finally
+            {
+                DestroyIcon(handle);
+            }
+        }
     }
 
     private void ShowPairingCode()
@@ -200,6 +295,8 @@ internal sealed class CompanionTray : ApplicationContext
         icon.Visible = false;
         icon.ContextMenuStrip.Dispose();
         icon.Dispose();
+        if (updateIcon != null) updateIcon.Dispose();
+        if (ownsBaseIcon && baseIcon != null) baseIcon.Dispose();
         timer.Dispose();
         worker.Dispose();
         base.ExitThreadCore();

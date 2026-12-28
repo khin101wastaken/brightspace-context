@@ -20,7 +20,11 @@ private final class CompanionApp: NSObject, NSApplicationDelegate, NSMenuDelegat
     private let dashboard = NSMenuItem(title: "Open dashboard", action: #selector(openDashboard), keyEquivalent: "")
     private let pairing = NSMenuItem(title: "Show pairing code", action: #selector(showPairing), keyEquivalent: "")
     private let restart = NSMenuItem(title: "Start companion", action: #selector(retryStart), keyEquivalent: "")
+    private let updateItem = NSMenuItem(title: "", action: #selector(openGuide), keyEquivalent: "")
     private let notice = PairingPanel()
+    private var baseStatusImage: NSImage?
+    private var updateStatusImage: NSImage?
+    private var availableUpdate: String?
     private var child: Process?
     private var input: Pipe?
     private var output: Pipe?
@@ -28,6 +32,7 @@ private final class CompanionApp: NSObject, NSApplicationDelegate, NSMenuDelegat
     private var token: String?
     private var address: URL?
     private var code: String?
+    private var browserPaired = false
     private var ready = false
     private var quitting = false
     private var startupError: String?
@@ -51,10 +56,11 @@ private final class CompanionApp: NSObject, NSApplicationDelegate, NSMenuDelegat
         statusLine.isEnabled = false
         menu.addItem(statusLine)
         menu.addItem(.separator())
-        for item in [dashboard, pairing, restart] {
+        for item in [dashboard, pairing, restart, updateItem] {
             item.target = self
             menu.addItem(item)
         }
+        updateItem.isHidden = true
         let guide = NSMenuItem(title: "Setup guide", action: #selector(openGuide), keyEquivalent: "")
         guide.target = self
         menu.addItem(guide)
@@ -66,9 +72,11 @@ private final class CompanionApp: NSObject, NSApplicationDelegate, NSMenuDelegat
         let quit = NSMenuItem(title: "Quit Brightspace Context", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.target = NSApp
         menu.addItem(quit)
+        baseStatusImage = NSImage(systemSymbolName: "doc.text", accessibilityDescription: "Brightspace Context")
+        baseStatusImage?.isTemplate = true
+        updateStatusImage = baseStatusImage.map(makeUpdateStatusImage)
         if let button = statusItem.button {
-            button.image = NSImage(systemSymbolName: "doc.text", accessibilityDescription: "Brightspace Context")
-            button.image?.isTemplate = true
+            button.image = baseStatusImage
             button.toolTip = "Brightspace Context"
             button.setAccessibilityLabel("Brightspace Context")
         }
@@ -86,7 +94,9 @@ private final class CompanionApp: NSObject, NSApplicationDelegate, NSMenuDelegat
         dashboard.isEnabled = false
         pairing.isEnabled = false
         restart.isHidden = true
+        applyDesktopUpdate(nil)
         startupError = nil
+        browserPaired = false
         ready = false
         address = nil
         code = nil
@@ -148,7 +158,13 @@ private final class CompanionApp: NSObject, NSApplicationDelegate, NSMenuDelegat
         while let end = outputBuffer.firstIndex(of: 10) {
             let line = String(decoding: outputBuffer[..<end], as: UTF8.self)
             outputBuffer.removeSubrange(...end)
-            if line.hasPrefix("Address: ") {
+            if line == "Show usage invitation" {
+                if let address, let token, let url = URL(string: address.absoluteString + "/manage/?usage#" + token) {
+                    NSWorkspace.shared.open(url)
+                }
+            } else if line == "Browser paired: yes" {
+                browserPaired = true
+            } else if line.hasPrefix("Address: ") {
                 let value = String(line.dropFirst("Address: ".count))
                 if let url = URLComponents(string: value), url.scheme == "http", url.host == "127.0.0.1",
                    let port = url.port, (1...65535).contains(port), url.user == nil, url.password == nil,
@@ -156,6 +172,13 @@ private final class CompanionApp: NSObject, NSApplicationDelegate, NSMenuDelegat
             } else if line.hasPrefix("Pairing code: ") {
                 let value = String(line.dropFirst("Pairing code: ".count))
                 if value.range(of: "^[a-f0-9]{10}$", options: .regularExpression) != nil { code = value }
+            } else if line.hasPrefix("Desktop update: ") {
+                let value = String(line.dropFirst("Desktop update: ".count))
+                if value == "none" {
+                    applyDesktopUpdate(nil)
+                } else if value.range(of: "\\A[0-9]{1,9}(?:\\.[0-9]{1,9}){2,3}\\z", options: .regularExpression) != nil {
+                    applyDesktopUpdate(value)
+                }
             } else if line.hasPrefix("Protected storage could not") {
                 startupError = "Keychain or cache unavailable"
             } else if line.hasPrefix("Another companion is already") {
@@ -169,8 +192,67 @@ private final class CompanionApp: NSObject, NSApplicationDelegate, NSMenuDelegat
         statusLine.title = "Companion running"
         dashboard.isEnabled = true
         pairing.isEnabled = true
-        notice.present(code: code, below: statusItem.button, keyboard: false)
+        if !browserPaired { notice.present(code: code, below: statusItem.button, keyboard: false) }
         if openWhenReady { openDashboard() }
+    }
+
+    private func applyDesktopUpdate(_ version: String?) {
+        guard availableUpdate != version else { return }
+        availableUpdate = version
+        if let version {
+            let label = "Brightspace Context (update \(version))"
+            updateItem.title = "Update available (\(version))"
+            updateItem.isHidden = false
+            if let button = statusItem.button {
+                button.image = updateStatusImage ?? baseStatusImage
+                button.toolTip = label
+                button.setAccessibilityLabel(label)
+            }
+        } else {
+            updateItem.isHidden = true
+            updateItem.title = ""
+            if let button = statusItem.button {
+                button.image = baseStatusImage
+                button.toolTip = "Brightspace Context"
+                button.setAccessibilityLabel("Brightspace Context")
+            }
+        }
+    }
+
+    private func makeUpdateStatusImage(from baseImage: NSImage) -> NSImage {
+        let size = NSSize(width: max(baseImage.size.width, 18), height: max(baseImage.size.height, 18))
+        let image = NSImage(size: size, flipped: false) { _ in
+            let bounds = NSRect(origin: .zero, size: size)
+            let iconRect = NSRect(
+                x: (bounds.width - baseImage.size.width) / 2,
+                y: (bounds.height - baseImage.size.height) / 2,
+                width: baseImage.size.width,
+                height: baseImage.size.height
+            )
+            let dotSize: CGFloat = 5.5
+            let ring: CGFloat = 1.25
+            let dotRect = NSRect(
+                x: bounds.width - dotSize - 0.5,
+                y: bounds.height - dotSize - 0.5,
+                width: dotSize,
+                height: dotSize
+            )
+            if let context = NSGraphicsContext.current {
+                context.saveGraphicsState()
+                let clip = NSBezierPath(rect: bounds)
+                clip.appendOval(in: dotRect.insetBy(dx: -ring, dy: -ring))
+                clip.windingRule = .evenOdd
+                clip.addClip()
+                baseImage.draw(in: iconRect, from: .zero, operation: .sourceOver, fraction: 1)
+                context.restoreGraphicsState()
+            }
+            NSColor.black.setFill()
+            NSBezierPath(ovalIn: dotRect).fill()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Brightspace Context"
+        return image
     }
 
     private func showStopped(_ message: String) {

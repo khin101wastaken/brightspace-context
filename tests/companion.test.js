@@ -102,7 +102,7 @@ test('paired HTTP flow: first PDF request fetches, second is a cache hit, and st
   let upstreamRequests=0;
   const fetcher=async(url,options={})=>{
     if(url.startsWith('https://brightspace.nyu.edu/')) {
-      upstreamRequests++;assert.equal(options.credentials,'include');assert.equal(options.redirect,'error');
+      upstreamRequests++;assert.equal(options.credentials,'include');assert.equal(options.redirect,'manual');
       return new Response(pdf,{headers:{'Content-Type':'application/pdf','Content-Length':String(pdf.length)}});
     }
     // Privileged browser GETs can omit Origin. The extension status probe must

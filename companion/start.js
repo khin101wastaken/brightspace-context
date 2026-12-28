@@ -2,6 +2,7 @@ import {createCompanion} from './server.js';
 import {cacheDirectory} from './paths.js';
 import {createLogger,formatBytes} from './logging.js';
 import {COMPANION_VERSION} from './version.js';
+import {startBackgroundUpdates} from './background-updates.js';
 const log=createLogger({level:process.env.BRIGHTSPACE_LOG_LEVEL || 'info'});
 const directory=cacheDirectory();
 const port=Number(process.env.BRIGHTSPACE_COMPANION_PORT || 47653);
@@ -12,15 +13,21 @@ delete process.env.BRIGHTSPACE_MANAGEMENT_TOKEN;
 try {
   if(!Number.isInteger(port) || port<0 || port>65535) throw Object.assign(new Error('Invalid companion port.'),{code:'INVALID_PORT'});
   log('app.starting',{pid:process.pid,runtime:process.version,directory});
-  const app=await createCompanion({directory,port,log,managementToken});
+  const app=await createCompanion({directory,port,log,managementToken,
+    analyticsOptions:{onInvitation:tray && managementToken ? ()=>console.log('Show usage invitation') : undefined},
+  });
   const stats=await app.cache.stats();log('app.ready',{url:app.url,files:stats.files,bytes:stats.usedBytes});
   // The tray reads these lines through a private child-process pipe.
   // The pairing code is never a field in the diagnostic logger.
-  if(tray) console.log(`Address: ${app.url}\nPairing code: ${app.pairingCode}`);
+  let stopUpdates=()=>{};
+  if(tray) {
+    console.log(`Browser paired: ${app.browserPaired?'yes':'no'}\nAddress: ${app.url}\nPairing code: ${app.pairingCode}`);
+    stopUpdates=startBackgroundUpdates({directory});
+  }
   else console.log(`Brightspace Context companion ${COMPANION_VERSION}\nAddress: ${app.url}\nCache: ${directory} (${stats.files} files, ${formatBytes(stats.usedBytes)})\nPairing code: ${app.pairingCode}\nKeep this window open. Pair in the extension's Connect screen.\nLocal demo: ${app.url}/demo/\n${desktop?'Detailed diagnostics: set BRIGHTSPACE_LOG_LEVEL=debug when starting from Terminal.':'Detailed diagnostics: use the Companion (verbose logs) Start menu shortcut.'}`);
   let stopping=false;
   const stop=signal=>{
-    if(stopping) return;stopping=true;log('app.stopping',{signal});
+    if(stopping) return;stopping=true;stopUpdates();log('app.stopping',{signal});
     app.close().then(()=>{log('app.stopped');process.exit(0);},()=>process.exit(1));
   };
   for(const signal of ['SIGINT','SIGTERM']) process.on(signal,()=>stop(signal));

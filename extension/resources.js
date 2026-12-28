@@ -14,14 +14,15 @@ import {flattenOutline,searchOutline} from './course-api.js';
 import {appendHighlightedText,appendHighlightedPassages} from './search-highlight.js';
 import {wireProductLinks} from './product-links.js';
 import {readCourseOutline} from './brightspace-client.js';
-import {downloadableFile,resourceTypeLabel} from './file-downloads.js';
-import {enhanceSemesterPicker} from './semester-picker.js';
+import {createDownloadBanner,downloadableFile,resourceTypeLabel} from './file-downloads.js';
+import {enhanceSemesterPicker,renderAutoSyncPicker} from './semester-picker.js';
 import {animateDisclosure} from './ui-motion.js';
 import {createSyncStatus} from './sync-progress.js';
 const $ = id => document.getElementById(id);
 const semesterPicker=enhanceSemesterPicker($('semester-select'));
 wireProductLinks(document);
-const status = message => {$('status').textContent=message;$('status').hidden=!message;};
+const statusBanner = createDownloadBanner(message=>{$('status').textContent=message;$('status').hidden=!message;});
+const status = (message,{autoDismiss=false}={}) => message?statusBanner.show(message,{autoDismiss}):statusBanner.clear();
 const syncStatus=createSyncStatus($('semester-status'));
 const semesterStatus=message=>syncStatus.message(message);
 let busy = false;
@@ -96,6 +97,11 @@ async function refreshSavedCourses() {
     selectedSemester=libraryValues.resourcesSelection?.semesterId || semesters[0]?.semesterId || '';
     if(!semesters.some(s=>s.semesterId===selectedSemester)) selectedSemester=semesters[0]?.semesterId || '';
   }
+  const schedule=$('auto-sync-term');
+  if(provider==='nyu' && schedule) {
+    $('auto-sync-settings').hidden=false;
+    renderAutoSyncPicker(schedule,$('auto-sync-hint'),semesters,libraryValues);
+  }
   select.value=selectedSemester;
   semesterPicker.refresh();
   $('sync-semester').disabled=busy || !/^\d+$/.test(selectedSemester);
@@ -123,6 +129,24 @@ function selectCourse(id,persist=true) {
   document.querySelectorAll('.course-item').forEach(button=>button.setAttribute('aria-current',String(button.dataset.courseId===id)));
   if(persist && id) {libraryValues.resourcesSelection={semesterId:selectedSemester,courseId:id};privateStorage.set({resourcesSelection:libraryValues.resourcesSelection}).catch(error=>status(error.message));}
 }
+$('auto-sync-term')?.addEventListener('change',async event=>{
+  const select=event.currentTarget;
+  const semesterId=select.value;
+  if(provider!=='nyu')return;
+  select.disabled=true;
+  try {
+    if(semesterId) {
+      const {companionPairing}=await privateStorage.get('companionPairing');
+      if(!companionPairing?.token) throw new Error(companionPairing?.paired?'Start the companion, then select the semester again.':'Pair Chrome with the companion before enabling automatic sync.');
+    }
+    const autoCatalogSync=semesterId?{semesterId,enabledAt:Date.now()}:null;
+    if(autoCatalogSync) await privateStorage.set({autoCatalogSync});else await privateStorage.remove('autoCatalogSync');
+    libraryValues.autoCatalogSync=autoCatalogSync;
+  } catch(error) {
+    select.value=libraryValues.autoCatalogSync?.semesterId || '';
+    $('auto-sync-hint').textContent=error.message;
+  } finally {select.disabled=false;}
+});
 $('semester-select').addEventListener('change',()=>{selectedSemester=$('semester-select').value;currentCatalog=null;void refreshSavedCourses();});
 async function loadSemesters() {
   $('refresh-semesters').disabled=true;
@@ -241,7 +265,7 @@ function render(catalog) {
               const response=await send({type:'download-file',courseId:catalog.courseId,key:e.key,saveAs});
               if(!response?.ok) throw new Error(response?.error || 'Download could not start.');
               downloadRecords=await downloadStorage.get(null);
-              status('Download started. Chrome continues downloading if you close this page.');
+              status('Download started. Chrome continues downloading if you close this page.',{autoDismiss:true});
             } catch(error) {downloadRecords=await downloadStorage.get(null);status(error.message);} finally {pendingDownloads.delete(e.key);updateDownloadButtons();}
           };
           button.addEventListener('click',()=>startDownload(false));
@@ -283,7 +307,7 @@ function render(catalog) {
 }
 privateStorage.onChanged.addListener((changes,area)=>{
   if(area==='local') {
-    if(changes.storageProtection)refreshSavedCourses().catch(error=>status(error.message));
+    if(changes.storageProtection || changes.autoCatalogSync || changes.companionPairing)refreshSavedCourses().catch(error=>status(error.message));
     for(const [key,change] of Object.entries(changes)) if(key.startsWith('folders:')) libraryValues[key]=change.newValue;
     if(changes.semesterSync?.newValue) {libraryValues.semesterSync=changes.semesterSync.newValue;syncStatus.render(changes.semesterSync.newValue);}
     if(Object.keys(changes).some(key=>key==='availableSemesters' || key.startsWith('semester:') || key.startsWith('course:'))) refreshSavedCourses().catch(error=>status(error.message));
