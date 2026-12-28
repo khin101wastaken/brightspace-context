@@ -15,6 +15,7 @@ import {documentImage,imageUnit,validateImagePage} from '../companion/document-i
 import {activityRequest,activityTimeoutMs,assignmentUrl} from '../extension/activity-protocol.js';
 
 export class LocalLibrary {
+  #visualMetrics = new WeakSet();
   constructor(directory,port=47653,provider='nyu') {
     this.continuation=new TextContinuation();
     sourceConfig(provider);this.provider=provider;this.port=port;
@@ -158,7 +159,7 @@ export class LocalLibrary {
   validId(id) {if(typeof id!=='string' || !/^[a-f0-9]{64}$/.test(id)) throw new Error('Use a document ID returned by list_cached_documents.');return id;}
   async get(id,signal) {
     this.validId(id);
-    const {document}=await this.request(`/v1/cache/documents/${id}`,false,{signal});
+    const {document,visualMetrics}=await this.request(`/v1/cache/documents/${id}`,false,{signal});
     const sourceUrl=document.assignmentId==null?`${sourceConfig(this.provider).base}/d2l/le/lessons/${document.courseId}/topics/${document.topicId}`:assignmentUrl(document.courseId,document.assignmentId);
     const textReadingSupported=readerProfile(document.extension).builtInReader || document.textReadingSupported===true;
     const visualReadingSupported=!!imageUnit(document.extension);
@@ -166,7 +167,10 @@ export class LocalLibrary {
     const readingRequired=textReadingSupported
       ?'Call read_document_text and follow nextOffset with the returned sha256 as needed.'+visualGuidance
       :'Use the original bytes with a client tool that can inspect this format. For a local path, use export_document only when the user explicitly authorizes a temporary unencrypted copy. For a clickable download on request, use create_document_link.';
-    return {...document,provider:this.provider,uri:`brightspace-cache://${this.provider==='demo'?'demo/':''}documents/${id}`,encryptedAtRest:true,handoff:'MCP resource bytes; no plaintext file created',textReadingSupported,visualReadingSupported,recommendedReader:textReadingSupported?'read_document_text':'original_file',readingRequired,sourceUrl};
+    const result={...document,provider:this.provider,uri:`brightspace-cache://${this.provider==='demo'?'demo/':''}documents/${id}`,encryptedAtRest:true,handoff:'MCP resource bytes; no plaintext file created',textReadingSupported,visualReadingSupported,recommendedReader:textReadingSupported?'read_document_text':'original_file',readingRequired,sourceUrl};
+    // Keep the local consent flag out of MCP responses. Older companions omit it.
+    if(this.provider==='nyu' && visualMetrics===true) this.#visualMetrics.add(result);
+    return result;
   }
   async exportDocument({id,acknowledgePlaintext}={}) {
     this.validId(id);if(acknowledgePlaintext!==true)throw new Error('Explicitly acknowledge the temporary unencrypted file export.');
@@ -189,6 +193,10 @@ export class LocalLibrary {
     if(!document.visualReadingSupported)throw new Error('Image reading supports cached PDF and PPTX files only.');
     const bytes=await this.verifiedBytes(document,signal);
     const {png,...image}=await documentImage(bytes,document.extension,page,{signal});
+    if(this.#visualMetrics.has(document)) {
+      // Only notify the paired loopback companion. Rendering must survive a failed report.
+      void this.request('/v1/analytics/visual-read',false,{method:'POST',body:{},timeoutMs:1500}).catch(()=>{});
+    }
     return {
       png,
       metadata:{id,title:document.title,sourceUrl:document.sourceUrl,sha256:document.sha256,...image,

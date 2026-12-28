@@ -130,3 +130,25 @@ test('a dense slide scales down to a complete PNG within the response limit', as
   assert.equal(decoded.height, result.height);
   assert.ok(Math.abs(decoded.width / decoded.height - 16/9) < .002);
 });
+
+test('visual reads send an empty local notice only after a successful opted-in NYU render', async () => {
+  const id='1'.repeat(64);
+  for (const [provider, visualMetrics, expected] of [['nyu',undefined,0], ['nyu',false,0], ['demo',true,0], ['nyu',true,1]]) {
+    const library=new LocalLibrary('.',47653,provider);
+    const notices=[];
+    library.request=async (endpoint,binary,options)=>{
+      if(endpoint==='/v1/cache/documents/'+id) return {document:{id,courseId:'12',topicId:'11',extension:'pdf'},visualMetrics};
+      notices.push({endpoint,method:options.method,body:options.body});
+      throw new Error('Companion stopped');
+    };
+    library.verifiedBytes=async ()=>diagramPdf();
+    assert.equal(Object.hasOwn(await library.get(id),'visualMetrics'),false);
+    if(expected) {
+      await assert.rejects(library.readDocumentImage({id,page:99}));
+      assert.equal(notices.length,0);
+    }
+    const {png}=await library.readDocumentImage({id,page:1});
+    assert.ok(png.length);
+    assert.deepEqual(notices,expected?[{endpoint:'/v1/analytics/visual-read',method:'POST',body:{}}]:[]);
+  }
+});

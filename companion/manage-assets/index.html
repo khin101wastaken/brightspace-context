@@ -21,6 +21,11 @@
       </div>
       <h1>Companion</h1>
       <p id="companion-version" class="companion-version" hidden></p>
+      <div id="update-check" class="update-check" hidden>
+        <button id="check-update" class="secondary" type="button" aria-describedby="update-status">Check for updates</button>
+        <p id="update-status" class="hint" role="status" aria-live="polite"></p>
+        <p id="update-link-row" class="hint" hidden><a id="update-link" class="setup-link" href="https://brightspace-context.khin101.chatgpt.site/setup/" target="_blank" rel="noopener noreferrer">Open setup page</a></p>
+      </div>
       <p>Pair Chrome, connect to Codex, and manage course files on this computer.</p>
       <p><a class="setup-link" href="https://brightspace-context.khin101.chatgpt.site/setup/" target="_blank" rel="noopener noreferrer">Setup guide</a></p>
     </header>
@@ -52,6 +57,7 @@
             <h2 id="library-heading">Course library</h2>
             <p id="connection-status" class="connection-status" role="status"></p>
           </div>
+          <p id="connection-hint" class="hint connection-hint" hidden></p>
           <div class="library-controls">
             <div class="library-field">
               <label for="library">Library</label>
@@ -77,8 +83,24 @@
           <ul id="files" class="rows"></ul>
           <p class="hint cache-note">Clearing the cache removes saved originals for this library. Course outlines, browser downloads, and temporary exports are stored separately.</p>
         </section>
+        <section class="library-section" aria-labelledby="analytics-heading">
+          <div class="section-heading"><h3 id="analytics-heading">Usage reports</h3></div>
+          <label class="analytics-choice"><input id="analytics-enabled" type="checkbox" disabled aria-describedby="analytics-detail analytics-status"><span>Share daily usage counts</span></label>
+          <p class="hint" id="analytics-detail">Share counts of NYU file retrievals, failures, cache hits, semester syncs and image reads. Reports include a random installation ID, platform and companion version. They exclude course and file details. Turning this off clears the ID and unsent counts. The service retains reports for up to 90 days.</p>
+          <p id="analytics-status" class="hint" role="status"></p>
+        </section>
       </section>
     </div>
   </main>
+  <dialog id="invitation" aria-labelledby="invite-title" aria-describedby="invite-description">
+    <div class="brand"><img src="icon.png" width="24" height="24" alt="">Brightspace Context</div>
+    <h2 id="invite-title" tabindex="-1" autofocus>Help improve Brightspace Context?</h2>
+    <p id="invite-description">I built this free tool as a student. Sharing daily usage counts helps me see which features students use and where file retrieval breaks.</p>
+    <p>Reports include retrievals, failures, cache hits, semester syncs and image reads, plus a random installation ID, platform and version. They exclude course details, files and chats.</p>
+    <details><summary>See a sample report</summary><pre id="sample-report"></pre></details>
+    <p class="hint">Optional. Reports are kept for up to 90 days. You can change your choice in Usage reports. <a class="setup-link" href="https://brightspace-context.khin101.chatgpt.site/" target="_blank" rel="noopener noreferrer">Privacy policy</a></p>
+    <p role="alert" id="invite-error" hidden></p>
+    <div class="invite-actions"><button type="button" class="secondary" id="decline">No thanks</button><button type="button" class="secondary" id="share">Share usage counts</button></div>
+  </dialog>
 </body>
 </html>

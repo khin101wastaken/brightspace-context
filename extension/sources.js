@@ -14,7 +14,7 @@ export function sourceEndpoint(path,provider='nyu') {
   url.pathname='/demo-api'+url.pathname;
   return absolute?url.href:url.pathname+url.search;
 }
-const scoped=key=>/^(?:course:|semester:|folders:|cache:|attempt:)/.test(key) || ['availableSemesters','resourcesSelection','semesterSync','retrievalStatus'].includes(key);
+const scoped=key=>/^(?:course:|semester:|folders:|cache:|attempt:)/.test(key) || ['availableSemesters','resourcesSelection','autoCatalogSync','semesterSync','retrievalStatus'].includes(key);
 export const sourceKey=(key,provider)=>provider!=='nyu' && scoped(key)?`${provider}:${key}`:key;
 // A scoped view retains shared pairing and preferences but hides the other library.
 export function sourceStorage(storage,provider='nyu') {

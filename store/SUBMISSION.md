@@ -45,7 +45,7 @@ Read text from PDFs, Word files, PowerPoint decks, source code and notebooks. Im
 
 Hosted demo lets you sync, search, and download fictional course materials in the extension without a school account or companion. Local demo uses the companion to demonstrate pairing, caching, and desktop MCP retrieval with the same sample materials. Real course features remain limited to NYU.
 
-The browser uses your existing NYU Brightspace session. Course catalogs are saved in Chrome and the paired companion. There is no publisher-operated course-content server or analytics service. Your chosen AI client may send requested context to its provider under its own settings and policies.
+The browser uses your existing NYU Brightspace session. Course catalogs are saved in Chrome and the paired companion. The publisher runs no course-content server. The optional desktop companion can send daily usage counts if you enable reporting. Your chosen AI client may send requested context to its provider under its own settings and policies.
 
 Browsing/downloading requires access to your own NYU Brightspace courses. Desktop AI retrieval additionally requires the companion and a configured local MCP client. The companion supports Windows 10/11 x64, with an Apple silicon preview for macOS 13 or later. This is an independent prototype, not an official NYU or D2L product.
 
@@ -74,7 +74,7 @@ The redundant `activeTab` permission was removed: the NYU host permission alread
 - Load the ZIP's extracted contents in a fresh Chrome profile and check pairing, catalog sync, nested modules, downloads, one uncached PDF, cache repeat and restart.
 - Select **Unlisted** for the pilot and complete store review. Unlisted items are accessible to anyone with the link and are reviewed too.
 
-Privacy/data-use answers are not automatically filled by this package. In particular, do not claim the product handles no user data just because the publisher runs no backend: it handles website/course content locally and can provide metadata/files to the user's chosen AI client.
+Privacy/data-use answers are not automatically filled by this package. In particular, do not claim the product handles no user data just because course retrieval is local: it handles website/course content locally and can provide metadata/files to the user's chosen AI client.
 
 ## First upload and future updates
 

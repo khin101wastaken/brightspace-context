@@ -1,0 +1,18 @@
+name = "brightspace-context-analytics"
+main = "worker.js"
+compatibility_date = "2026-11-02"
+workers_dev = true
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
+html_handling = "none"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "brightspace-context-analytics"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+[triggers]
+crons = ["17 3 * * *"]

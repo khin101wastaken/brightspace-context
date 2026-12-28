@@ -1,0 +1,11 @@
+{
+  "agents": [
+    {
+      "name": "smoke",
+      "task": "Create the assigned file containing just the line Helium smoke test passed. No other work.",
+      "write": [
+        "docs/helium-smoke.md"
+      ]
+    }
+  ]
+}

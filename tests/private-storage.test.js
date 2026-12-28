@@ -64,3 +64,14 @@ test('targeted scoped reads do not decrypt course catalogs, including after rest
  assert.equal(decryptions.filter(name=>/^browser-state:course:/.test(name)).length,19);
  assert.equal(decryptions.includes('browser-state:demo:course:1'),false);
 });
+
+test('scheduled semester stays encrypted, isolated from demo and removable',async()=>{
+ const h=storageHarness();await h.view.pair(result);
+ const schedule={semesterId:'1234567',enabledAt:123};
+ await h.view.set({autoCatalogSync:schedule});
+ assert.equal(h.local.autoCatalogSync.encryptedStorage,1);
+ assert.deepEqual((await h.view.get('autoCatalogSync')).autoCatalogSync,schedule);
+ assert.equal((await sourceStorage(h.view,'demo').get('autoCatalogSync')).autoCatalogSync,undefined);
+ await h.view.remove('autoCatalogSync');
+ assert.equal((await h.view.get('autoCatalogSync')).autoCatalogSync,undefined);
+});

@@ -95,8 +95,11 @@ summary { width: fit-content; align-content: center; color: var(--accent); font-
 .library-field label { color: var(--muted); font-size: .8125rem; font-weight: 650; }
 select { max-width: 100%; font-size: .9375rem; padding-inline-end: 1.65rem; }
 .connection-status { display: flex; align-items: center; gap: .4rem; color: var(--muted); font-size: .875rem; }
-.connection-status::before { content: ""; flex: none; width: .45rem; height: .45rem; border-radius: 50%; background: var(--muted); }
+.connection-status::before { content: ""; flex: none; width: .5rem; height: .5rem; border-radius: 50%; background: var(--muted); }
 .connection-status[data-connected="true"]::before { background: var(--success); }
+.connection-status[data-connection-state="unpaired"]::before { background: transparent; border: 1.5px solid var(--muted); }
+.connection-status[data-connection-state="disconnected"]::before { background: var(--danger); }
+.connection-hint { max-width: 60ch; }
 .count { padding: .1rem .45rem; border-radius: .35rem; background: var(--canvas); color: var(--muted); font-size: .875rem; font-variant-numeric: tabular-nums; }
 .hint { color: var(--muted); font-size: .875rem; margin-top: .3rem; overflow-wrap: anywhere; }
 .rows { list-style: none; padding: 0; margin: .8rem 0 0; }
@@ -117,3 +120,21 @@ meter::-webkit-meter-optimum-value { background: var(--accent); border-radius: .
 @media (forced-colors: active) {
   :is(button, select, summary):focus-visible { outline-color: Highlight; }
 }
+.analytics-choice { display: flex; align-items: center; gap: .55rem; margin-top: .65rem; font-weight: 600; }
+.analytics-choice input { width: 1.1rem; height: 1.1rem; accent-color: var(--accent); }
+#analytics-status { margin-top: .5rem; }
+
+#invitation {
+  color: var(--ink); background: var(--surface); border: 1px solid var(--line);
+  border-radius: 1.35rem; width: min(31rem, 92vw); padding: clamp(1.25rem, 4vw, 2rem);
+  box-shadow: 0 20px 72px #0003; max-height: 90dvh; overflow: auto;
+}
+#invitation::backdrop { background: #12121b70; backdrop-filter: blur(5px); }
+#invitation > * + * { margin-top: 1rem; }
+#invitation p { font-size: .94rem; }
+#invitation .hint { font-size: .84rem; color: var(--muted); }
+#invite-title { font-size: 1.5rem; outline: none; }
+#sample-report { white-space: pre-wrap; overflow-wrap: anywhere; padding: .85rem; background: var(--canvas); border-radius: .75rem; font-size: .8rem; }
+.invite-actions { display: flex; flex-wrap: wrap; gap: .65rem; }
+.invite-actions button { flex: 1 1 10rem; }
+#invite-error { color: var(--danger); }

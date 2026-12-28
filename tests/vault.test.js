@@ -57,6 +57,20 @@ test('damaged ciphertext or a key-unlock failure never resets or overwrites the 
  await unlink(path.join(directory,'.vault-key.json'));await assert.rejects(openVault(directory),error=>error.code==='VAULT_KEY_MISSING');await assert.rejects(stat(path.join(directory,'.vault-key.json')),error=>error.code==='ENOENT');assert.deepEqual(await readFile(filename),damaged);
 });
 
+test('startup recognizes a saved browser pairing before Chrome reconnects and keeps a manual code',async t=>{
+ const directory=await temporary(t);
+ const first=await createCompanion({directory,port:0});
+ try {
+  assert.equal(first.browserPaired,false);
+  const response=await fetch(first.url+'/v1/pair',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({code:first.pairingCode})});
+  assert.ok(response.ok);
+ } finally {await first.close();}
+ const restarted=await createCompanion({directory,port:0});
+ t.after(()=>restarted.close());
+ assert.equal(restarted.browserPaired,true);
+ assert.match(restarted.pairingCode,/^[a-f0-9]{10}$/);
+});
+
 test('pairing resumes from an origin-bound sealed credential; exports require opt-in and acknowledgement',async t=>{
  const directory=await temporary(t),app=await createCompanion({directory,port:0,pairingCode:'123456789a'});t.after(()=>app.close());
  const request=(route,value,token,requestOrigin=origin)=>fetch(app.url+route,{method:'POST',headers:{Origin:requestOrigin,'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(value)});

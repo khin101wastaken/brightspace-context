@@ -12,6 +12,7 @@ As of December 26, 2026, the [setup guide](https://brightspace-context.khin101.c
 - [ ] Prioritize the [signed-in Apple silicon pilot](MACOS-INSTALLER.md#signed-in-physical-mac-acceptance). Use the matching development extension and companion. Read an NYU assignment attachment and a diagram, then restart and confirm cache access.
 - [ ] Repeat with the updated Windows pair. Check announcements, a ZIP or notebook, and PDF or slide images. Record any differences and resolve blockers.
 - [ ] Check fresh Windows onboarding, launch at sign-in after reboot and recovery from an expired session.
+- [ ] Verify the analytics setting defaults off on both platforms. If offering reporting, check the configured endpoint, secrets, rate limits, retention and opt-out with synthetic data. Publish the updated consent and privacy disclosures before collecting pilot data. Test retrieval with the service unavailable.
 - [ ] Select the public version, update both components and remove the local label. Use the [submission draft](../store/SUBMISSION.md) to check the listing, data disclosures and reviewer instructions.
 - [ ] Build and test both desktop packages from one clean release commit. Verify their checksums, signing status and installation instructions. Exercise the generated site before deployment.
 - [ ] Publish the matching policy, setup and reviewer guide. Confirm both live download hashes and sample files. Keep the guide clear about which features require the updated extension.

@@ -67,7 +67,7 @@ async function fetchDocumentMetadata(metadata,token,fetcher,onPhase,signal,asser
   onPhase(`Fetching ${format.extension?.toUpperCase() || 'file'} from Brightspace…`);
   let response;
   const timeout=AbortSignal.timeout(90000);
-  try {response=await fetcher(metadata.sourceUrl,{credentials:'include',redirect:metadata.assignmentId!=null?'manual':'error',signal:signal?AbortSignal.any([signal,timeout]):timeout});}
+  try {response=await fetcher(metadata.sourceUrl,{credentials:'include',redirect:'manual',signal:signal?AbortSignal.any([signal,timeout]):timeout});}
   catch {throw Object.assign(new Error('Chrome could not fetch this document. Check your connection and Brightspace sign-in.'),{code:'NETWORK_ERROR'});}
   if(response.status===401 || response.redirected || response.type==='opaqueredirect' || (response.status>=300 && response.status<400)) throw Object.assign(new Error('Sign into Brightspace in Chrome, then retry caching this document.'),{code:'NEEDS_LOGIN'});
   if(response.status===403) throw Object.assign(new Error('Brightspace denied access to this document.'),{code:'ACCESS_DENIED'});

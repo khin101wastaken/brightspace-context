@@ -16,7 +16,7 @@ Catalog metadata, visible announcements and assignments, and requested course fi
 
 ## Certifications
 
-Review and certify the dashboard statements truthfully: user data is not sold; transfers are limited to providing the stated functionality; data is not used for creditworthiness or lending decisions. Do not interpret “no sale” as “no transfer”: requested context can go to the user's selected AI client/provider. No advertising or application analytics code is included.
+Review and certify the dashboard statements truthfully: user data is not sold; transfers are limited to providing the stated functionality; data is not used for creditworthiness or lending decisions. Do not interpret “no sale” as “no transfer”: requested context can go to the user's selected AI client/provider. The extension includes no advertising or analytics sender. A separately installed companion can send opt-in daily counts with a pseudonymous installation identifier, platform and version. Review the current user activity and identifier categories against the distributed build before submission. Keep the publisher policy and opt-in notice aligned.
 
 If a dashboard field does not match this description, resolve it before clicking Submit for Review rather than selecting an inaccurate checkbox.
 

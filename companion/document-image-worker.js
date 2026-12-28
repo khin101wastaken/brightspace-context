@@ -1,6 +1,7 @@
 import {parentPort, workerData} from 'node:worker_threads';
 import {readFile} from 'node:fs/promises';
 import {imageUnit, MAX_IMAGE_BYTES, MAX_IMAGE_EDGE} from './document-image.js';
+import {normalizeSlideStrokes} from './slide-strokes.js';
 
 // Never fetch linked pictures or fonts. Only
 // renderer assets shipped in the companion are loaded from the filesystem.
@@ -74,9 +75,10 @@ async function renderSlide(bytes, page) {
   // Rasterize only the selected slide. Never expose SVG markup to a browser
   // or resolve linked images. Bound the longer side even for portrait decks.
   await initWasm(await readFile(new URL(import.meta.resolve('@resvg/resvg-wasm/index_bg.wasm'))));
+  const svg = normalizeSlideStrokes(slide.svg);
   let mode = 'width';
   const image = await boundedImage(edge => {
-    const create = () => new Resvg(slide.svg, {
+    const create = () => new Resvg(svg, {
       fitTo: {mode, value: edge}, background: 'white',
       font: {fontBuffers: fonts.map(f => f.data), defaultFontFamily: 'Liberation Sans'},
     });

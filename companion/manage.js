@@ -2,6 +2,7 @@ import {readFile} from 'node:fs/promises';
 import {timingSafeEqual} from 'node:crypto';
 import {codexSetup} from './codex-setup.js';
 import {COMPANION_VERSION} from './version.js';
+import {checkUpdate} from './update-check.js';
 
 const assets=new Map([
   ['/manage/',['index.html','text/html']],
@@ -11,7 +12,7 @@ const assets=new Map([
   ['/manage/icon.png',['../../extension/icons/icon-48.png','image/png']],
 ]);
 
-export function createManagement({token,directory,pairingCode,getScope,connected,revoke,port}) {
+export function createManagement({token,directory,pairingCode,getScope,connected,browserPaired,revoke,getAnalytics,port}) {
   if(typeof token!=='string' || !/^[a-f0-9]{64}$/.test(token)) throw new Error('Invalid management token.');
   const expected=Buffer.from('Bearer '+token);
   let register;
@@ -31,13 +32,28 @@ export function createManagement({token,directory,pairingCode,getScope,connected
     const supplied=Buffer.from(req.headers.authorization || '');
     if(supplied.length!==expected.length || !timingSafeEqual(supplied,expected)) return send(401,{error:'Open the dashboard from the Brightspace Context menu.'});
     if(req.method==='POST' && req.headers.origin!==url.origin) return send(403,{error:'Open the local companion controls to make changes.'});
+    if(req.method==='POST' && url.pathname==='/manage/api/check-update') {
+      return send(200,await checkUpdate());
+    }
     const provider=url.searchParams.get('library') || 'nyu';
     if(!['nyu','demo'].includes(provider)) return send(400,{error:'Unknown library.'});
     const {cache,requests}=getScope(provider);
     if(req.method==='GET' && url.pathname==='/manage/api/status') {
       const [stats,documents,pending]=await Promise.all([cache.stats(),cache.list(),requests.pendingDocuments()]);
-      return send(200,{version:COMPANION_VERSION,pairingCode,connected:connected(provider),stats,pending,
+      const isConnected=connected(provider);
+      const connectionState=isConnected?'connected':browserPaired()?'disconnected':'unpaired';
+      return send(200,{version:COMPANION_VERSION,pairingCode,connected:isConnected,connectionState,analytics:getAnalytics?.()?.status?.() || {enabled:false,configured:false},stats,pending,
         documents:documents.map(({id,title,courseTitle,extension,bytes,fetchedAt})=>({id,title,courseTitle,extension,bytes,fetchedAt}))});
+    }
+    if(req.method==='POST' && url.pathname==='/manage/api/analytics') {
+      const chunks=[];let length=0;
+      for await(const chunk of req) {length+=chunk.length;if(length>1024)return send(413,{error:'Setting request is too large.'});chunks.push(chunk);}
+      const value=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      if(!value || typeof value!=='object' || Array.isArray(value) || Object.keys(value).length!==1 || typeof value.enabled!=='boolean') return send(400,{error:'Choose whether to share daily usage counts.'});
+      const analytics=getAnalytics?.();
+      if(!analytics) return send(503,{error:'Usage reports are unavailable.'});
+      await analytics.setEnabled(value.enabled);
+      return send(200,{analytics:analytics.status()});
     }
     if(req.method==='POST' && url.pathname==='/manage/api/codex') {
       register??=codexSetup({directory,port:port()});

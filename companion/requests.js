@@ -14,13 +14,18 @@ const syncResult=value=>Object.fromEntries(Object.entries(value || {}).filter(([
   ['courses','complete','bytes','semesterCount'].includes(key)?Number.isSafeInteger(item) && item>=0:
   key==='semesterId'?typeof item==='string' && /^\d+$/.test(item):
   key==='discoveredAt'?typeof item==='string' && Number.isFinite(Date.parse(item)):false));
-export async function openRequests(directory,{catalog,cache,notify=()=>{},workerConnected=()=>false,syncWorkerConnected=workerConnected,fileSupport=()=> 'supported',now=Date.now,log=()=>{},vault,provider='nyu'}={}) {
+export async function openRequests(directory,{catalog,cache,notify=()=>{},workerConnected=()=>false,syncWorkerConnected=workerConnected,fileSupport=()=> 'supported',now=Date.now,log=()=>{},vault,provider='nyu',analytics}={}) {
   const loginMessage=provider==='demo'?'Restore demo access on the local demo LMS page, then retry with provider:demo and retry:true.':errors.NEEDS_LOGIN;
   const failureMessages={...errors,NEEDS_LOGIN:loginMessage};
   let effects=null;
   const emitNow=safeLogger((event,fields)=>log(event,{...fields,provider}));
   const emit=(event,fields)=>{if(effects) effects.push(()=>emitNow(event,fields));else emitNow(event,fields);};
   const signal=()=>{if(effects) effects.push(()=>{try {notify();} catch {}});else notify();};
+  const track=kind=>{
+    if(provider!=='nyu' || !analytics) return;
+    if(analytics.status().enabled) effects.push(()=>{void analytics.record(kind);});
+    else if(kind==='retrieval') effects.push(()=>{void analytics.invite?.();});
+  };
   const fields=job=>({requestId:job.requestId,...(isSync(job)?{semesterId:job.sync.semesterId}:{courseId:job.metadata.courseId,topicId:job.metadata.topicId})});
   let recovered=0;
   vault??=await openVault(directory);let jobs=[],queue=Promise.resolve();
@@ -66,7 +71,7 @@ export async function openRequests(directory,{catalog,cache,notify=()=>{},worker
   };
   const prune=()=>{
     for(const job of jobs) {
-      if(active(job) && now()-job.createdAt>24*60*60*1000) {Object.assign(job,{state:'failed',error:'Request expired after 24 hours. Request the document again with retry enabled.',code:'EXPIRED',updatedAt:now(),leaseId:null});emit('retrieval.failed',{...fields(job),code:'EXPIRED'});}
+      if(active(job) && now()-job.createdAt>24*60*60*1000) {Object.assign(job,{state:'failed',error:'Request expired after 24 hours. Request the document again with retry enabled.',code:'EXPIRED',updatedAt:now(),leaseId:null});emit('retrieval.failed',{...fields(job),code:'EXPIRED'});if(!isSync(job)) track('failure');}
       else if(job.state==='fetching' && job.leaseUntil<=now()) Object.assign(job,{state:'queued',leaseId:null,leaseUntil:null,updatedAt:now()});
     }
   };
@@ -89,10 +94,10 @@ export async function openRequests(directory,{catalog,cache,notify=()=>{},worker
   async function enqueueDocument(metadata,retry) {
     if(typeof retry!=='boolean') throw new Error('Invalid retry option.');
     const lookup=await cache.lookup(metadata);prune();
-    if(lookup.hit) {emit('retrieval.cache_hit',{courseId:metadata.courseId,topicId:metadata.topicId});return {requestId:null,state:'ready',documentId:lookup.id,source:'cache',workerConnected:workerConnected(),nextAction:'Read the verified document before answering.'};}
+    if(lookup.hit) {track('retrieval');track('cacheHit');emit('retrieval.cache_hit',{courseId:metadata.courseId,topicId:metadata.topicId});return {requestId:null,state:'ready',documentId:lookup.id,source:'cache',workerConnected:workerConnected(),nextAction:'Read the verified document before answering.'};}
     const existing=[...jobs].reverse().find(j=>!isSync(j) && j.documentId===lookup.id && j.metadata.sourceUrl===metadata.sourceUrl && j.metadata.fileName===metadata.fileName && j.metadata.lastModifiedAt===metadata.lastModifiedAt);
     if(existing && (active(existing) || (!retry && ['failed','needs_login'].includes(existing.state)))) return present(existing);
-    if(fileSupport(metadata)==='unsupported') return {requestId:null,state:'failed',documentId:null,code:'UPDATE_EXTENSION',error:updateMessage,workerConnected:workerConnected(),nextAction:updateMessage};
+    if(fileSupport(metadata)==='unsupported') {track('failure');return {requestId:null,state:'failed',documentId:null,code:'UPDATE_EXTENSION',error:updateMessage,workerConnected:workerConnected(),nextAction:updateMessage};}
     if(jobs.filter(active).length>=25) throw new Error('The queue already has 25 pending requests. Let existing downloads finish.');
     if(jobs.length>=100) {const index=jobs.findIndex(j=>!active(j) && j.state!=='needs_login');if(index<0) throw new Error('Request history is full. Finish or retry pending requests.');jobs.splice(index,1);}
     if(existing?.state==='needs_login' && retry) existing.state='failed';
@@ -148,12 +153,12 @@ export async function openRequests(directory,{catalog,cache,notify=()=>{},worker
         const current=await resolveMetadata(job.metadata.courseId,`document:${job.metadata.topicId}`);
         if(current.sourceUrl!==job.metadata.sourceUrl || current.lastModifiedAt!==job.metadata.lastModifiedAt) throw new Error('Document changed since it was requested. Request it again.');
         }
-      } catch(error) {Object.assign(job,{state:'failed',code:'CATALOG_CHANGED',error:error.message,updatedAt:now()});emit('retrieval.failed',{...fields(job),code:'CATALOG_CHANGED'});signal();return {job:null,retryClaim:true};}
+      } catch(error) {Object.assign(job,{state:'failed',code:'CATALOG_CHANGED',error:error.message,updatedAt:now()});emit('retrieval.failed',{...fields(job),code:'CATALOG_CHANGED'});track('failure');signal();return {job:null,retryClaim:true};}
       // An upload can have committed before the queue completion write failed.
       // Reconcile it before issuing a new lease or causing another download.
       if(!isSync(job) && (await cache.lookup(job.metadata)).hit) {
         Object.assign(job,{state:'ready',source:'cache',error:null,code:null,leaseId:null,leaseUntil:null,updatedAt:now()});
-        emit('retrieval.ready',fields(job));signal();return {job:null,retryClaim:true};
+        emit('retrieval.ready',fields(job));track('retrieval');track('cacheHit');signal();return {job:null,retryClaim:true};
       }
       Object.assign(job,{state:'fetching',leaseId:randomUUID(),leaseUntil:now()+180000,code:null,error:null,updatedAt:now()});
       emit(isSync(job)?'sync.fetching':'retrieval.fetching',fields(job));return {job:{requestId:job.requestId,leaseId:job.leaseId,...(isSync(job)?{kind:job.kind,sync:job.sync}:{...(job.metadata.assignmentId!=null?{kind:'assignment-attachment'}:{}),metadata:job.metadata})}};
@@ -166,7 +171,7 @@ export async function openRequests(directory,{catalog,cache,notify=()=>{},worker
       if(!isSync(job) && result!=null) throw new Error('Document completion does not accept catalog data.');
       if(!isSync(job) && ['PAUSED','FAILED'].includes(code) && (await cache.lookup(job.metadata)).hit) {
         Object.assign(job,{state:'ready',source:'cache',error:null,code:null,updatedAt:now(),leaseId:null,leaseUntil:null});
-        emit('retrieval.ready',fields(job));return present(job);
+        emit('retrieval.ready',fields(job));track('retrieval');track('cacheHit');return present(job);
       }
       if(isSync(job) && result!=null) {
         if(job.sync.semesterId) {
@@ -188,7 +193,11 @@ export async function openRequests(directory,{catalog,cache,notify=()=>{},worker
         const hit=await cache.lookup(job.metadata);if(!hit.hit) throw new Error('The requested document has not been verified in the cache.');
         Object.assign(job,{state:'ready',source:'brightspace',error:null,code:null});
       }
-      job.updatedAt=now();job.leaseId=null;job.leaseUntil=null;emit(isSync(job)?(job.state==='ready'?'sync.ready':'sync.failed'):(job.state==='ready'?'retrieval.ready':'retrieval.failed'),{...fields(job),...(isSync(job)?job.result:{}),code:job.code});return present(job);
+      job.updatedAt=now();job.leaseId=null;job.leaseUntil=null;
+      if(isSync(job)) {if(job.state==='ready' && job.sync.semesterId) track('sync');}
+      else if(job.state==='ready') {track('retrieval');if(job.source==='cache') track('cacheHit');}
+      else if(job.state==='failed' || job.state==='needs_login') track('failure');
+      emit(isSync(job)?(job.state==='ready'?'sync.ready':'sync.failed'):(job.state==='ready'?'retrieval.ready':'retrieval.failed'),{...fields(job),...(isSync(job)?job.result:{}),code:job.code});return present(job);
     }),
     progress:({requestId,leaseId,progress})=>serial(async()=>{
       prune();const job=jobs.find(job=>job.requestId===requestId);

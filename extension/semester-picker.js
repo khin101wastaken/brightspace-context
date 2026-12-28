@@ -87,3 +87,28 @@ export function enhanceSemesterPicker(select) {
   select.addEventListener('change',refresh);
   refresh();return {refresh};
 }
+
+export function renderAutoSyncPicker(select,hint,semesters,{autoCatalogSync,companionPairing}) {
+  const target=String(autoCatalogSync?.semesterId || '');
+  const options=new Map([['','Off']]);
+  for(const term of semesters) {
+    const id=String(term.semesterId);
+    if(/^[0-9]+$/.test(id)) options.set(id,term.title);
+  }
+  if(target && !options.has(target)) options.set(target,'Previously selected semester');
+  const current=Array.from(select.options);
+  const entries=[...options];
+  if(current.length!==entries.length || entries.some(([id,title],i)=>current[i].value!==id || current[i].textContent!==title)) {
+    select.replaceChildren(...entries.map(([id,title])=>{
+      const option=select.ownerDocument.createElement('option');
+      option.value=id;
+      option.textContent=title;
+      return option;
+    }));
+  }
+  select.value=target;
+  hint.textContent=!companionPairing?.token
+    ? (companionPairing?.paired?'Start the companion and refresh this page to unlock your semesters.':'Pair Chrome with the companion to enable automatic sync.')
+    : options.size===1?'Choose Refresh semester list in the sidebar to load your NYU semesters.'
+    : 'Refresh one semester every 6 hours while Chrome is running and NYU is selected. Stay signed in to Brightspace. No files are downloaded.';
+}

@@ -128,3 +128,35 @@ export function downloadState(item,{allowHtml=false,sourceUrl,provider='nyu'}={}
   }
   return {state:'in_progress',message:'Downloading…'};
 }
+
+export function createDownloadBanner(onMessage,{duration=5000,setTimeout:schedule=(fn,ms)=>globalThis.setTimeout(fn,ms),clearTimeout:cancel=id=>globalThis.clearTimeout(id)}={}) {
+  let timer=null;
+  let token=0;
+  function cancelTimer() {
+    if(timer==null) return;
+    const active=timer;
+    timer=null;
+    cancel(active);
+  }
+  function show(message,{autoDismiss=false}={}) {
+    cancelTimer();
+    const current=++token;
+    onMessage(message);
+    if(autoDismiss && message && token===current) {
+      let fired=false;
+      const id=schedule(()=>{
+        fired=true;
+        if(token!==current) return;
+        timer=null;
+        onMessage('');
+      },duration);
+      if(!fired && token===current && id!=null) timer=id;
+    }
+  }
+  function clear() {
+    cancelTimer();
+    token++;
+    onMessage('');
+  }
+  return {show,clear};
+}

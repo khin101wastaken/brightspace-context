@@ -58,3 +58,25 @@ test('semester menu disables a loading placeholder and positions above a low con
   const env=environment();env.button.getBoundingClientRect=()=>({top:650,bottom:695});env.click();
   assert.equal(env.list.dataset.above,'true');assert.equal(env.list.style.maxHeight,'320px');
 });
+
+test('automatic sync offers discovered semesters and explains missing prerequisites',async()=>{
+  const {renderAutoSyncPicker}=await import('../extension/semester-picker.js');
+  const select={options:[],ownerDocument:{createElement:()=>({})},replaceChildren(...items){this.options=items;}};
+  const hint={},paired={companionPairing:{token:'test'}};
+  const terms=[{semesterId:123,title:'Spring'},{semesterId:'other',title:'Other saved courses'}];
+  renderAutoSyncPicker(select,hint,terms,paired);
+  assert.deepEqual(select.options.map(o=>o.value),['','123']);
+  assert.equal(select.value,'');
+  const first=select.options;
+  renderAutoSyncPicker(select,hint,terms,{...paired,autoCatalogSync:{semesterId:'123'}});
+  assert.equal(select.options,first);
+  assert.equal(select.value,'123');
+  renderAutoSyncPicker(select,hint,[],paired);
+  assert.match(hint.textContent,/Refresh semester list/);
+  renderAutoSyncPicker(select,hint,[],{});
+  assert.match(hint.textContent,/Pair Chrome/);
+  renderAutoSyncPicker(select,hint,[],{companionPairing:{paired:true},autoCatalogSync:{semesterId:'123'}});
+  assert.match(hint.textContent,/Start the companion/);
+  assert.equal(select.value,'123');
+  assert.equal(select.options[0].value,'');
+});

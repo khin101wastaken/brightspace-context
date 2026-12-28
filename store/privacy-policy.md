@@ -30,6 +30,16 @@ Course data and connection information are used to provide these user-facing fea
 
 External resource links open their own websites when you choose to visit them. Those websites have their own privacy practices.
 
+## Optional companion analytics
+
+Usage reporting is off by default. In a configured build, you can enable it in the companion dashboard to help measure repeat use and reliability. Course access, pairing and retrieval work with reporting off. The Chrome extension does not connect to the analytics service.
+
+If enabled, the companion groups activity by UTC day. Reports include a random installation identifier, day, platform, companion version, report format version and counts of successful file retrievals, retrieval failures, cache hits, semester syncs and PDF or slide image reads. Demo activity is excluded. Reports omit names, course identifiers, filenames, links, document contents, prompts, credentials and error messages.
+
+The companion sends completed daily totals over HTTPS to a separate Cloudflare Worker. Cloudflare processes the network request, including the source IP address. The Worker replaces the installation identifier with a keyed pseudonym before storing reports in Cloudflare D1. This lets the publisher measure repeat use across days. These reports are pseudonymous. To limit abuse, the service also keeps short-lived request counts keyed by a hash of the IP address or installation pseudonym. The daily cleanup also removes rate-limit records older than 48 hours. It does not store raw IP addresses in the reporting database. Daily cleanup removes reports outside a 90-day window.
+
+Turning reporting off stops future reporting and clears the local analytics identifier and pending counts. Reports already received remain subject to the retention period. Turning it on again creates a new identifier.
+
 ## Storage and removal
 
 Extension preferences and encrypted saved catalogs are stored in the Chrome profile. Decrypted course data, live pairing credentials and the browser encryption key use browser session memory. Without pairing, newly synced catalogs last only for that browser session. After a browser restart, the paired companion must be running to unlock saved catalogs; normal unlocking does not require another pairing code. The persisted pairing credential is encrypted and bound to the paired extension identity.

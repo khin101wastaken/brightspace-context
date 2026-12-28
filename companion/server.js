@@ -11,6 +11,7 @@ import {createWorkerChannel} from './worker-channel.js';
 import {safeLogger} from './logging.js';
 import {createDocumentLinks} from './document-links.js';
 import {createManagement} from './manage.js';
+import {openAnalytics} from './analytics.js';
 import {activityRequest,assignmentAttachmentUrl} from '../extension/activity-protocol.js';
 import {acceptsFile,catalogSyncCapability} from '../extension/retrieval-protocol.js';
 
@@ -20,18 +21,19 @@ async function body(req,limit) {
   for await(const chunk of req) {length+=chunk.length;if(length>limit) throw new Error('Request exceeds the size limit.');chunks.push(chunk);}
   return Buffer.concat(chunks);
 }
-export async function createCompanion({directory,port=47653,budgetBytes,pairingCode=randomBytes(5).toString('hex'),log=()=>{},vault,managementToken}={}) {
+export async function createCompanion({directory,port=47653,budgetBytes,pairingCode=randomBytes(5).toString('hex'),log=()=>{},vault,managementToken,analyticsOptions={}}={}) {
   if(!directory) throw new Error('Cache directory is required.');
   const emit=safeLogger(log);
   let cache,catalog,requests,demo;
   const demoLms=createDemoLms();
-  let client=null,settings={allowTemporaryExports:false},exports,primaryExports;
+  let client=null,settings={allowTemporaryExports:false},exports,primaryExports,analytics=null;
   const session=()=>({token:client.token,credential:vault.credential(client.origin,client.token),storageKey:vault.browserKey(client.origin),storageVersion:1});
   const tickets=new Map();let failedPairings=0,windowStart=Date.now();
   const documentLinks=createDocumentLinks();
+  const browserPaired=()=>Boolean(client?.origin && client?.token);
   const manage=managementToken && createManagement({token:managementToken,directory,pairingCode,
-    getScope:provider=>provider==='demo'?demo:{cache,requests},connected:provider=>workerChannel.connected(provider),
-    revoke:documentLinks.revoke,port:()=>server.address().port});
+    getScope:provider=>provider==='demo'?demo:{cache,requests},connected:provider=>workerChannel.connected(provider),browserPaired,
+    revoke:documentLinks.revoke,getAnalytics:()=>analytics,port:()=>server.address().port});
   const send=(res,status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
   const server=http.createServer(async(req,res)=>{
     const started=Date.now();let route='unknown';
@@ -128,6 +130,14 @@ export async function createCompanion({directory,port=47653,budgetBytes,pairingC
           return send(res,200,{...result,courseId:validated.courseId,courseTitle:course.title});
         } finally {res.off('close',abort);}
       }
+      if(req.method==='POST' && url.pathname==='/v1/analytics/visual-read') {
+        const value=JSON.parse((await body(req,1024)).toString() || '{}');
+        if(!value || typeof value!=='object' || Array.isArray(value) || Object.keys(value).length) return send(res,400,{error:'Visual-read reporting accepts an empty object.'});
+        if(provider!=='nyu' || !analytics?.status().enabled) return send(res,200,{disabled:true});
+        if(client!==authenticatedClient) return send(res,401,{error:'Browser pairing changed. Retry the visual-read notification.'});
+        void analytics.record('visualRead');
+        return send(res,200,{ok:true});
+      }
       if(req.method==='POST' && url.pathname==='/v1/settings') {
         const value=JSON.parse((await body(req,1024)).toString());
         if(Object.keys(value).length!==1 || typeof value.allowTemporaryExports!=='boolean')throw new Error('Invalid export setting.');
@@ -165,14 +175,19 @@ export async function createCompanion({directory,port=47653,budgetBytes,pairingC
       const request=url.pathname.match(/^\/v1\/requests\/([a-f0-9-]{36})$/);
       if(req.method==='GET' && request) return send(res,200,await requests.get(request[1]));
       if(req.method==='GET' && url.pathname==='/v1/catalog') return send(res,200,await catalog.read());
-      if(req.method==='PUT' && url.pathname==='/v1/catalog/semesters') {const result=await catalog.put(JSON.parse((await body(req,MAX_CATALOG_BYTES)).toString()));scopedLog('catalog.synced',result);return send(res,200,result);}
+      if(req.method==='PUT' && url.pathname==='/v1/catalog/semesters') {
+        const snapshot=JSON.parse((await body(req,MAX_CATALOG_BYTES)).toString());
+        const result=await catalog.put(snapshot);
+        if(provider==='nyu' && snapshot.semesterId && result.complete===result.courses) void analytics?.record('sync');
+        scopedLog('catalog.synced',result);return send(res,200,result);
+      }
       if(['GET','POST'].includes(req.method) && url.pathname==='/v1/status') return send(res,200,{...await cache.stats(),workerConnected:workerChannel.connected(provider),...workerChannel.capabilities(provider),provider,storageEncrypted:true,...settings});
       if(req.method==='GET' && url.pathname==='/v1/cache/documents') return send(res,200,{documents:await cache.list(),...workerChannel.capabilities(provider)});
       const document=url.pathname.match(/^\/v1\/cache\/documents\/([a-f0-9]{64})$/);
       if(req.method==='GET' && document) {
         const result=await cache.read(document[1]);
         if(!result) return send(res,404,{error:'Document is no longer cached or failed its integrity check.'});
-        return send(res,200,{document:result.entry});
+        return send(res,200,{document:result.entry,...(provider==='nyu' && analytics?.status().enabled?{visualMetrics:true}:{})});
       }
       if(req.method==='POST' && url.pathname==='/v1/cache/lookup') {
         const metadata=validateMetadata(JSON.parse((await body(req,128*1024)).toString()),{provider});
@@ -211,16 +226,17 @@ export async function createCompanion({directory,port=47653,budgetBytes,pairingC
   try {
     vault??=await openVault(directory);
     try {client=await vault.readJson('pairing.json');} catch(error) {if(error.code!=='ENOENT') throw error;}
+    analytics=await openAnalytics({...analyticsOptions,vault});
     try {settings=await vault.readJson('settings.json');if(typeof settings.allowTemporaryExports!=='boolean')throw new Error('Invalid encrypted settings.');}catch(error){if(error.code!=='ENOENT')throw error;}
     // Also clears exports left by a previous crash. This folder is deliberately
     // separate from encrypted cache blobs and is never a default handoff.
     exports=await openExports(directory);primaryExports=exports;await exports.clean(true);await exports.setEnabled(settings.allowTemporaryExports);
-    catalog=await openCatalog(directory,{vault});cache=await openCache(directory,{budgetBytes,vault});requests=await openRequests(directory,{catalog,cache,vault,notify:workerChannel.notify,fileSupport:workerChannel.fileSupport,workerConnected:workerChannel.connected,syncWorkerConnected:workerChannel.catalogSyncConnected,log:emit});
+    catalog=await openCatalog(directory,{vault});cache=await openCache(directory,{budgetBytes,vault});requests=await openRequests(directory,{catalog,cache,vault,notify:workerChannel.notify,fileSupport:workerChannel.fileSupport,workerConnected:workerChannel.connected,syncWorkerConnected:workerChannel.catalogSyncConnected,log:emit,analytics});
     const demoDirectory=path.join(directory,'demo'),demoVault=await openVault(demoDirectory);
     const demoCatalog=await openCatalog(demoDirectory,{vault:demoVault,provider:'demo'}),demoCache=await openCache(demoDirectory,{vault:demoVault,budgetBytes,provider:'demo'});
     const demoExports=await openExports(demoDirectory);await demoExports.clean(true);await demoExports.setEnabled(settings.allowTemporaryExports);
     demo={cache:demoCache,catalog:demoCatalog,exports:demoExports,tickets:new Map(),requests:await openRequests(demoDirectory,{catalog:demoCatalog,cache:demoCache,vault:demoVault,provider:'demo',notify:()=>workerChannel.notify('demo'),fileSupport:meta=>workerChannel.fileSupport(meta,'demo'),workerConnected:()=>workerChannel.connected('demo'),syncWorkerConnected:()=>workerChannel.catalogSyncConnected('demo'),log:emit})};
   }
-  catch(error) {workerChannel.close();await new Promise(resolve=>server.close(resolve));await exports?.close();throw error;}
-  return {server,cache,requests,demo,pairingCode,url:`http://127.0.0.1:${server.address().port}`,close:async()=>{documentLinks.clear();await new Promise(resolve=>{workerChannel.close();server.close(resolve);server.closeAllConnections();});await exports.close();await demo.exports.close();}};
+  catch(error) {await analytics?.close();workerChannel.close();await new Promise(resolve=>server.close(resolve));await exports?.close();throw error;}
+  return {server,cache,requests,demo,analytics,pairingCode,get browserPaired(){return browserPaired();},url:`http://127.0.0.1:${server.address().port}`,close:async()=>{documentLinks.clear();await analytics?.close();await new Promise(resolve=>{workerChannel.close();server.close(resolve);server.closeAllConnections();});await exports.close();await demo.exports.close();}};
 }

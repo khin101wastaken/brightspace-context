@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Brightspace Context analytics</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        accent-color: #7352c7;
+        --accent: #7352c7;
+        --text: CanvasText;
+        --muted: color-mix(in srgb, CanvasText 64%, Canvas 36%);
+        --line: color-mix(in srgb, CanvasText 18%, Canvas 82%);
+        --surface: Canvas;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--surface); color: var(--text); }
+      main { width: min(1120px, calc(100% - 40px)); margin: 0 auto; padding: 36px 0 64px; }
+      header { display: flex; align-items: baseline; justify-content: space-between; gap: 20px; padding-bottom: 22px; border-bottom: 1px solid var(--line); }
+      h1 { margin: 0; font-size: clamp(1.5rem, 4vw, 2.1rem); font-weight: 650; letter-spacing: -0.035em; }
+      h2 { margin: 34px 0 14px; font-size: 1.1rem; font-weight: 620; }
+      p { color: var(--muted); line-height: 1.5; }
+      .as-of { color: var(--muted); font-size: 0.9rem; }
+      .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; margin: 0; }
+      .metric { padding: 20px 18px 19px 0; border-bottom: 1px solid var(--line); }
+      .metric:nth-child(4n + 1) { padding-left: 0; }
+      .metric dt { color: var(--muted); font-size: 0.86rem; }
+      .metric dd { margin: 7px 0 0; font-size: 1.8rem; font-variant-numeric: tabular-nums; }
+      .table-wrap { overflow-x: auto; }
+      table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+      th, td { padding: 10px 12px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+      th:first-child, td:first-child { text-align: left; padding-left: 0; }
+      th { color: var(--muted); font-size: 0.82rem; font-weight: 600; }
+      .distribution { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 44px; }
+      .distribution h2 { margin-top: 34px; }
+      .status { min-height: 1.5em; margin: 14px 0 0; color: var(--muted); }
+      .status.error { color: #b42318; }
+      .accent { color: var(--accent); }
+      @media (max-width: 760px) {
+        main { width: min(100% - 28px, 1120px); padding-top: 24px; }
+        .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .distribution { grid-template-columns: 1fr; gap: 0; }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Brightspace Context <span class="accent">analytics</span></h1>
+        <span id="as-of" class="as-of">Loading</span>
+      </header>
+      <p>Aggregated daily reports. Activity counts are based on pseudonymous installations.</p>
+      <p id="status" class="status" role="status" aria-live="polite">Loading report…</p>
+      <section aria-labelledby="summary-title">
+        <h2 id="summary-title">Last 7 days</h2>
+        <dl class="metrics" id="metrics"></dl>
+      </section>
+      <section aria-labelledby="daily-title">
+        <h2 id="daily-title">Daily activity · last 30 days</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th scope="col">UTC day</th><th scope="col">Daily active</th><th scope="col">Weekly active</th><th scope="col">Returning</th><th scope="col">Retrievals</th><th scope="col">Failures</th></tr></thead>
+            <tbody id="daily-rows"></tbody>
+          </table>
+        </div>
+      </section>
+      <div class="distribution">
+        <section aria-labelledby="platform-title">
+          <h2 id="platform-title">Platforms · report count</h2>
+          <div class="table-wrap"><table><thead><tr><th scope="col">Platform</th><th scope="col">Reports</th></tr></thead><tbody id="platform-rows"></tbody></table></div>
+        </section>
+        <section aria-labelledby="version-title">
+          <h2 id="version-title">Versions · report count</h2>
+          <div class="table-wrap"><table><thead><tr><th scope="col">Version</th><th scope="col">Reports</th></tr></thead><tbody id="version-rows"></tbody></table></div>
+        </section>
+      </div>
+    </main>
+    <script>
+      const number = new Intl.NumberFormat();
+      const metricDefinitions = [
+        ["Daily active installations", (value) => number.format(value.dailyActive)],
+        ["Weekly active installations", (value) => number.format(value.weeklyActive)],
+        ["Returning this week", (value) => number.format(value.returningWeekly)],
+        ["Successful retrievals", (value) => number.format(value.retrievals)],
+        ["Cache hits", (value) => number.format(value.cacheHits)],
+        ["Failed retrievals", (value) => number.format(value.failures)],
+        ["Retrieval success rate", (value) => value.successRate === null ? "—" : `${value.successRate.toFixed(1)}%`],
+        ["Cache hit rate", (value) => value.cacheHitRate === null ? "—" : `${value.cacheHitRate.toFixed(1)}%`],
+        ["Visual reads", (value) => number.format(value.visualReads)],
+        ["Semester syncs", (value) => number.format(value.syncs)],
+      ];
+      function addCell(row, value, header = false) {
+        const cell = document.createElement(header ? "th" : "td");
+        if (header) cell.scope = "row";
+        cell.textContent = String(value);
+        row.append(cell);
+      }
+      function fillMetrics(totals) {
+        const root = document.getElementById("metrics");
+        for (const [label, format] of metricDefinitions) {
+          const item = document.createElement("div");
+          item.className = "metric";
+          const term = document.createElement("dt");
+          term.textContent = label;
+          const value = document.createElement("dd");
+          value.textContent = format(totals);
+          item.append(term, value);
+          root.append(item);
+        }
+      }
+      function fillDaily(entries) {
+        const root = document.getElementById("daily-rows");
+        for (const entry of entries.slice().reverse()) {
+          const row = document.createElement("tr");
+          addCell(row, entry.day, true);
+          addCell(row, number.format(entry.dailyActive));
+          addCell(row, number.format(entry.weeklyActive));
+          addCell(row, number.format(entry.returning));
+          addCell(row, number.format(entry.retrievals));
+          addCell(row, number.format(entry.failures));
+          root.append(row);
+        }
+      }
+      function fillDistribution(id, items, key) {
+        const root = document.getElementById(id);
+        for (const item of items) {
+          const row = document.createElement("tr");
+          addCell(row, item[key], true);
+          addCell(row, number.format(item.reports));
+          root.append(row);
+        }
+        if (!items.length) {
+          const row = document.createElement("tr");
+          addCell(row, "No reports in this period", true);
+          addCell(row, "0");
+          root.append(row);
+        }
+      }
+      async function load() {
+        const status = document.getElementById("status");
+        try {
+          const response = await fetch("/v1/admin/summary", { credentials: "same-origin", headers: { accept: "application/json" } });
+          if (!response.ok) throw new Error(response.status === 401 ? "Authentication expired. Reload and sign in again." : "Could not load analytics.");
+          const report = await response.json();
+          document.getElementById("as-of").textContent = `As of ${report.asOf} UTC`;
+          fillMetrics(report.totals);
+          fillDaily(report.daily);
+          fillDistribution("platform-rows", report.platforms, "platform");
+          fillDistribution("version-rows", report.versions, "version");
+          status.textContent = "Updated just now";
+        } catch (error) {
+          status.textContent = error.message || "Could not load analytics.";
+          status.classList.add("error");
+        }
+      }
+      load();
+    </script>
+  </body>
+</html>
