@@ -54,7 +54,7 @@ Caching and exporting serve different purposes. The encrypted original can remai
 
 Windows and Apple silicon use the same Node.js retrieval, cache, MCP and dashboard code. Native wrappers handle tray or menu bar behavior, startup, key access and packaging. Build both targets from an identified source revision. A Windows success covers shared behavior only to the extent tested. A macOS CI build cannot prove a real login, Keychain prompt or menu interaction works.
 
-Keep existing services reusable if a Tauri 2 shell is prototyped. First prove pairing, startup, MCP registration, accessibility and upgrade continuity on one thin vertical slice. Avoid simultaneously rewriting the retrieval protocol. See [Windows](WINDOWS-INSTALLER.md) and [macOS](MACOS-INSTALLER.md).
+The [B2 design and Tauri 2 plan](TAURI-DESKTOP.md) were approved for desktop exploration on December 28. Keep the Node.js core and retrieval protocol. Tauri will own native lifecycle and desktop presentation. Prove pairing, startup, MCP registration, accessibility and upgrade continuity before retiring either existing wrapper. See [Windows](WINDOWS-INSTALLER.md) and [macOS](MACOS-INSTALLER.md).
 
 ## 7. Keep optional network features distinct
 

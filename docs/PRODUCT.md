@@ -36,7 +36,7 @@ Use the existing extension as the visual reference. Favor readable hierarchy, re
 - Routine success should be quiet. Let a download confirmation disappear without clearing a later error. Keep recovery instructions visible until the state changes.
 - Keep the pairing popup crisp at scaled DPI, anchored to the taskbar and dismissible. Preserve the brief initial hold, gradual fade and hover reset. Make the code available again from the tray.
 - Default analytics to off. Offer a clear, easy-to-decline choice with an explanation and a reversible setting. Avoid repeated prompts and incentives tied to consent.
-- A future desktop shell should make setup and recovery easier. Prototype these journeys before committing to a Tauri 2 migration. Reuse the existing core.
+- The [approved B2 desktop design](TAURI-DESKTOP.md) sets the direction for Tauri 2. Use the existing core. Validate setup and recovery before replacing the current shell.
 
 ## How we should position it
 
@@ -47,8 +47,8 @@ A local companion trades some setup friction for reuse of the browser session an
 ## Beta priorities and evidence
 
 1. **Package what works.** Test the actual installer and unpacked extension together. Compare with the published extension and document feature differences. Verify an upgrade preserves pairing and cached data.
-2. **Validate Apple silicon.** Use an interactive Mac with a real authorized session. Exercise install, pairing, menu controls, startup, Keychain, MCP setup, retrieval, session expiry and relaunch. Record hardware, OS, build and unresolved prompts.
-3. **Run a second pilot.** Watch a new student install without coaching. Note the first confusing step, time to first useful answer, failures after a browser restart and whether they return voluntarily. Ask what they tried to retrieve but could not.
+2. **Validate Apple silicon after the redesign.** Use an interactive Mac with a real authorized session. Exercise install, pairing, menu controls, startup, Keychain, MCP setup, retrieval, session expiry and relaunch. Record hardware, OS, build and unresolved prompts.
+3. **Second pilot paused.** When resumed, watch a new student install without coaching. Note the first confusing step, time to first useful answer, failures after a browser restart and whether they return voluntarily. Ask what they tried to retrieve but could not.
 4. **Align public surfaces.** Match installers, store listing, setup guide, privacy policy and support instructions to the versions actually available. Prepare a short demo with fictional or explicitly authorized content before wider outreach.
 
 Measure active opted-in installations separately from store installs, downloads and self-reported pilot users. Label time windows and denominators. A student using multiple machines can appear more than once. Gather qualitative feedback before interpreting small samples. These are evaluation goals, not a request to add tracking.

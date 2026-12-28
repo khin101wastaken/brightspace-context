@@ -1,13 +1,16 @@
 # Brightspace Context · Engineering handoff
-**27 December 2026 · Windows pilot tested, public beta preparation**
+**28 December 2026 · B2 desktop design approved, Tauri implementation pending**
 
 ## Start here
-Follow [AGENTS.md](../AGENTS.md) to confirm the active checkout and branch. The reviewed beta checkpoint is `aa83cd8` on `codex/companion-analytics`. The local Windows build comes from clean revision `c9108fe`. Nothing was pushed or published in this pass.
+Follow [AGENTS.md](../AGENTS.md) to confirm the active checkout and branch. [PR #4](https://github.com/khin101wastaken/brightspace-context/pull/4) merged into main at `1c96e7a`. Windows checks and macOS preview CI passed on the merge. No release was published. The installed Windows build comes from `c9108fe`.
 
-**Next work** — verify automatic launch at the next Windows sign-in after a reboot. Review the branch for integration. Tauri 2 is the next major initiative, ahead of remote Mac testing, demonstrations and further companion UI polish. The second independent pilot is paused.
+**Resume on local branch `codex/tauri-desktop`**, created from merged main. Read the [Tauri plan](TAURI-DESKTOP.md) and open the [approved Home mockup](design/b2/01-Home.png). All five B2 screens are locked as visual references. No desktop implementation has started. When asked to begin, build the fixture-backed Home slice first. Use Helium for substantial implementation and independent synthetic tests. Keep the current installation intact.
+
+Tauri comes before remote Mac testing, product demonstrations and more polish on the legacy companion. The second independent pilot is paused. Verify actual auto-launch at the next normal Windows sign-in after reboot.
 
 | Read when needed | Purpose |
 |---|---|
+| [Tauri desktop](TAURI-DESKTOP.md) | Approved screens, ownership, migration and acceptance |
 | [Agent guide](../AGENTS.md) | Scope, Helium workflow, costs, verification and Git |
 | [Engineering decisions](DECISIONS.md) | Architecture, tradeoffs, failure modes and safeguards |
 | [Product direction](PRODUCT.md) | Audience, UX, pilot evidence and future options |
@@ -25,7 +28,7 @@ Public numbers are from the [roadmap](ROADMAP.md), not a live store audit. Publi
 - **Chrome** — extension/background.js owns signed-in NYU access. Index semesters, courses, nested modules and notes first. Fetch individual files on demand. Newer code supports assignment details and attachments, announcements, automatic catalog sync, login diagnostics and a self-clearing download notice. Keep the extension focused on browsing, search and browser access.
 - **Companion** — shared Node.js service on loopback port 47653. Paired extension exchanges catalog and retrieval jobs over local HTTP. Inspect companion/server.js, requests.js and [storage design](ENCRYPTED-STORAGE.md). Keep the encrypted cache local. Plaintext exports require explicit permission and expire after 15 minutes. Optional daily usage reporting defaults off. See [analytics](../analytics/README.md) and [privacy draft](../store/privacy-policy.md). Desktop update checks and tray indicators are in development.
 - **MCP** — Codex launches brightspace-context over stdio. mcp/server.js defines tools and mcp/library.js talks to the companion. Prefer bounded text, then page/slide images for visual material. Raw file fallback lets a capable client interpret other formats. Never execute course files. Stop polling on diagnostic.stopPolling. See [document handoff](DOCUMENT-HANDOFF.md). Restart Codex after registration or to reload an existing server.
-- **Desktop** — shared dashboard in companion/manage-assets. Windows tray lives in packaging/windows/CompanionTray.cs and macOS menu bar in packaging/macos/CompanionApp.swift. Reuse the shared core. A Tauri 2 shell and centralized desktop controls are planning topics. Defer major UI migration until the design is agreed.
+- **Desktop today** — shared dashboard in companion/manage-assets, Windows tray in packaging/windows/CompanionTray.cs and macOS menu bar in packaging/macos/CompanionApp.swift. Keep these available through Tauri migration and rollback testing.
 
 ## Last verified checkpoint
 **Source checkpoint.** Node 24 syntax and quality checks, 272/272 tests and Git whitespace checks passed before the version-only bump.
