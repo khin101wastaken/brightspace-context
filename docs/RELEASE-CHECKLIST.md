@@ -1,10 +1,11 @@
 # Public beta release checklist
 
-As of December 26, 2026, the [setup guide](https://brightspace-context.khin101.chatgpt.site/setup/) links to Chrome Web Store 0.10.0 beta, Windows x64 0.10.1 beta and Mac arm64 0.10.1.3 preview. The matching extension and companion at 0.10.1.4 are development builds. The fourth number tracks local revisions.
+As of December 26, 2026, the [setup guide](https://brightspace-context.khin101.chatgpt.site/setup/) links to Chrome Web Store 0.10.0 beta, Windows x64 0.10.1 beta and Mac arm64 0.10.1.3 preview. As of December 27, the development extension is 0.10.1.4 and the local Windows companion build is 0.10.1.8. The fourth number tracks local revisions.
 
 ## Before the next public beta
 
 - [x] Run the 180 tests on Windows with Node 22 and 24. Check the browser bundles, the shared retrieval contract and the extension permission list.
+- [x] Checkpoint the Node 24 suite (272 passed) and verify the 0.10.1.8 Windows payload with 19 reader tests, isolated clean install and 0.10.1.7 upgrade (8/8). See [scope and limitations](HANDOFF.md#last-verified-checkpoint).
 - [x] Verify Windows upgrade from 0.10.1.1 with an existing tray, MCP process, paired browser, encrypted cache and queued work in an isolated test.
 - [x] Test the Apple silicon app on the macOS runner with a temporary Keychain, Chromium pairing, sample retrieval, restart and visual reading.
 - [x] Load the development ZIP in a clean Chromium profile with no pairing. Open the hosted demo, sync two courses, find the east gate note and download the sample PDF.
