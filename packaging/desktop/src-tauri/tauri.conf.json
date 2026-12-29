@@ -1,0 +1,30 @@
+{
+  "productName": "Brightspace Context Preview",
+  "identifier": "app.brightspacecontext.preview",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Brightspace Context — Fixture preview",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 360,
+        "minHeight": 420
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": [
+      "icons/icon.ico"
+    ]
+  }
+}

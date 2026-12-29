@@ -1,0 +1,68 @@
+:root {
+  color-scheme: dark;
+  font:
+    16px/1.55 'Segoe UI',
+    sans-serif;
+  background: #101014;
+  color: #f6f5fb;
+}
+main {
+  max-width: 580px;
+  margin: 8vh auto;
+  padding: 1.6rem;
+}
+header,
+form:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+header,
+section {
+  border-bottom: 1px solid #35343a;
+  padding: 1.5rem 0;
+}
+header span,
+a {
+  color: #c79aff;
+}
+h1 {
+  margin: 2rem 0 0.75rem;
+  font-size: 1.8rem;
+}
+h2 {
+  font-size: 1.2rem;
+  margin: 0;
+}
+p,
+label {
+  color: #ceccd7;
+}
+input,
+button {
+  font: inherit;
+  border-radius: 7px;
+  border: 1px solid #554f61;
+  padding: 0.45rem 0.8rem;
+}
+input {
+  margin-left: 0.6rem;
+  max-width: 9rem;
+  background: #19191e;
+}
+button {
+  background: #573d76;
+  cursor: pointer;
+}
+button:hover {
+  background: #704e96;
+}
+#check {
+  background: #242429;
+}
+:focus-visible {
+  outline: 2px solid #cfadff;
+  outline-offset: 3px;
+}

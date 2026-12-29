@@ -1,0 +1,35 @@
+{
+  "name": "brightspace-home",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:ui": "npm run build && node test-ui.mjs",
+    "build:isolated": "tauri build --debug --no-bundle --features custom-protocol",
+    "preview:isolated": "npm run build:isolated && node --no-use-env-proxy preview.mjs",
+    "preview:chrome": "npm run build:isolated && node --no-use-env-proxy chrome-preview.mjs",
+    "test:chrome": "node --no-use-env-proxy --test test-chrome.mjs",
+    "test:session": "node --no-use-env-proxy test-session.mjs",
+    "test:codex": "node --no-use-env-proxy --test test-codex.mjs",
+    "test:lifecycle": "node --no-use-env-proxy test-lifecycle.mjs",
+    "test:tray": "node --no-use-env-proxy test-lifecycle.mjs --tray",
+    "test:preferences": "node --no-use-env-proxy test-lifecycle.mjs --preferences",
+    "dev": "vite --port 1420 --strictPort",
+    "build": "tsc && vite build",
+    "tauri": "tauri",
+    "test": "node --no-use-env-proxy --test ../../tests/desktop-*.test.mjs test-profile.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "playwright-core": "^1.66.1",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8"
+  }
+}

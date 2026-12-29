@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Pair Chrome · Brightspace Context</title>
+    <link rel="stylesheet" href="pair.css" />
+    <script type="module" src="pair.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>Brightspace Context <span>Local demo</span></header>
+      <h1>Connect this Chrome profile</h1>
+      <p>
+        This temporary extension uses fictional courses. No NYU account is needed. Keep this tab
+        open for retrieval.
+      </p>
+      <section>
+        <h2>Browser pairing</h2>
+        <p id="status" role="status">Checking saved pairing…</p>
+        <form hidden>
+          <label
+            >Temporary pairing code<input
+              id="code"
+              type="password"
+              maxlength="10"
+              required
+              autocomplete="off" /></label
+          ><button>Pair this profile</button>
+        </form>
+        <div id="controls" hidden>
+          <button id="check">Check session</button> <button id="retry">Retry requests</button>
+        </div>
+      </section>
+      <section>
+        <h2>Session recovery</h2>
+        <p>
+          Open the demo LMS to expire or restore access. Return here to check your session. Retry
+          requests only after restoring access.
+        </p>
+        <a id="demo" target="_blank" rel="noopener noreferrer">Open demo LMS ↗</a>
+      </section>
+    </main>
+  </body>
+</html>
