@@ -3,6 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { probe, root, endpoint } from './discovery.mjs';
 import { acquire } from './lifecycle.mjs';
+import { selectCompanion } from './discovery-policy.mjs';
 
 async function start(slot, onDemo, profile, port) {
   if (onDemo && (!profile || join(root, basename(profile)) !== profile))
@@ -92,9 +93,12 @@ async function start(slot, onDemo, profile, port) {
   }
 }
 
-export async function openSession(slot, onDemo, profile, port = 0) {
+export async function openSession(slot, onDemo, profile, port = 0, legacy) {
   endpoint(slot);
   if (slot.startsWith('demo-') !== (typeof onDemo === 'function')) throw Error('Profile mismatch');
   await mkdir(root, { recursive: true, mode: 0o700 });
-  return acquire({ probe: () => probe(slot), start: () => start(slot, onDemo, profile, port) });
+  return acquire({
+    probe: () => selectCompanion(() => probe(slot), legacy),
+    start: () => start(slot, onDemo, profile, port),
+  });
 }

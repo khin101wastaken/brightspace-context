@@ -12,6 +12,8 @@
     "test:codex": "node --no-use-env-proxy --test test-codex.mjs",
     "test:lifecycle": "node --no-use-env-proxy test-lifecycle.mjs",
     "test:tray": "node --no-use-env-proxy test-lifecycle.mjs --tray",
+    "test:tray:manual": "node --no-use-env-proxy test-lifecycle.mjs --manual-tray",
+    "test:discovery": "node --no-use-env-proxy test-discovery.mjs",
     "test:preferences": "node --no-use-env-proxy test-lifecycle.mjs --preferences",
     "dev": "vite --port 1420 --strictPort",
     "build": "tsc && vite build",

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createInterface } from 'node:readline/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -93,9 +94,9 @@ async function open(scenario) {
     configure: (background) => native(background ? 'enable' : 'disable', pid),
     async act(action) {
       if (action.startsWith('tray-')) {
-        await native(action, pid, handle);
+        const result = await native(action, pid, handle);
         if (action === 'tray-quit') await waitForExit();
-        return;
+        return result;
       }
       await native(action, pid);
       if (action === 'quit' || (action === 'close' && !scenario.background)) await waitForExit();
@@ -158,7 +159,9 @@ async function checkPreferences() {
 
 if (process.argv[2] === '--preferences') {
   await checkPreferences();
-} else if (process.argv[2] === '--tray') {
+} else if (['--tray', '--manual-tray'].includes(process.argv[2])) {
+  const manual = process.argv[2] === '--manual-tray';
+  if (manual && !process.stdin.isTTY) throw Error('Use an interactive PowerShell terminal');
   const preview = await open({
     id: 'tray',
     ownership: 'existing',
@@ -167,18 +170,33 @@ if (process.argv[2] === '--preferences') {
   });
   try {
     await preview.configure(true);
-    for (const [action, window] of [
-      ['close', 'hidden'],
-      ['tray-open', 'visible'],
-      ['tray-quit', 'exited'],
-    ]) {
-      await preview.act(action);
-      assert.deepEqual(await preview.observe(), {
-        window,
-        service: true,
-        sameOwner: true,
-        observerAlive: true,
-      });
+    const icon = await preview.act('tray-icon');
+    console.log('Windows shell icon:', icon);
+    const input = manual ? createInterface({ input: process.stdin, output: process.stdout }) : null;
+    try {
+      for (const [action, window] of [
+        ['close', 'hidden'],
+        ['tray-open', 'visible'],
+        ['tray-quit', 'exited'],
+      ]) {
+        if (input && action !== 'close') {
+          const item = action === 'tray-open' ? 'Open preview' : 'Quit preview';
+          const answer = await input.question(
+            `Right-click Brightspace Context · Isolated preview in the Windows tray (check hidden icons too), choose ${item}, then press Enter here. Type q to stop and clean up. `,
+          );
+          if (answer.trim().toLowerCase() === 'q') throw Error('Tray check cancelled');
+        } else {
+          await preview.act(action);
+        }
+        assert.deepEqual(await preview.observe(), {
+          window,
+          service: true,
+          sameOwner: true,
+          observerAlive: true,
+        });
+      }
+    } finally {
+      input?.close();
     }
   } catch (error) {
     await preview.dispose().catch(() => {});

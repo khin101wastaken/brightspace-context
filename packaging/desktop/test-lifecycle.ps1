@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][int]$Launcher,
-    [Parameter(Mandatory)][ValidateSet('owned','existing','enable','disable','close','quit','observe','restore','tray-open','tray-quit','saved-on','turn-off','saved-off','invalid')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('owned','existing','enable','disable','close','quit','observe','restore','tray-open','tray-quit','tray-icon','saved-on','turn-off','saved-off','invalid')][string]$Action,
     [int]$Target,
     [long]$Handle
 )
@@ -32,6 +32,21 @@ public static class PreviewWindow {
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern void mouse_event(int flags, int x, int y, int data, IntPtr extra);
     public struct Rect { public int left, top, right, bottom; }
+    public struct IconId {
+        public int size;
+        public IntPtr window;
+        public uint id;
+        public Guid guid;
+    }
+    [DllImport("shell32.dll")] public static extern int Shell_NotifyIconGetRect(ref IconId icon, out Rect rect);
+    public static string IconBounds(IntPtr window) {
+        // The sole tray-icon 0.27.0 icon in a new preview process uses id 1.
+        var icon = new IconId { size = Marshal.SizeOf<IconId>(), window = window, id = 1 };
+        int result = Shell_NotifyIconGetRect(ref icon, out var bounds);
+        if (result != 0) return "unavailable " + result.ToString("X8");
+        if (bounds.right <= bounds.left || bounds.bottom <= bounds.top) return "empty";
+        return "registered";
+    }
     public static void Click(IntPtr popup, IntPtr menu, int index) {
         if (!GetMenuItemRect(IntPtr.Zero, menu, index, out var rect) || !GetCursorPos(out var original))
             throw new Exception("Missing menu bounds");
@@ -69,6 +84,11 @@ public static class PreviewWindow {
         }
         # tray-icon 0.27.0 receives WM_RBUTTONUP on its own callback window.
         $tray = Find-PreviewWindow 'tray_icon_app'
+        if ($Action -eq 'tray-icon') {
+            if (!$tray) { throw 'Missing tray callback' }
+            [PreviewWindow]::IconBounds($tray)
+            return
+        }
         if (!$tray -or ![PreviewWindow]::PostMessage($tray, 6002, 0, 0x205)) { throw 'Missing tray callback' }
         for ($i=0; $i -lt 40; $i++) {
             $popup = Find-PreviewWindow '#32768'
