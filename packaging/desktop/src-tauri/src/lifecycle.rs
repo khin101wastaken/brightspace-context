@@ -29,13 +29,22 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         .tooltip("Brightspace Context · Isolated preview")
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => {
+                eprintln!("Tray selected: Open preview");
                 if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
+                    if window.show().is_err() {
+                        eprintln!("Tray could not show the preview window");
+                        return;
+                    }
                     let _ = window.unminimize();
                     let _ = window.set_focus();
+                } else {
+                    eprintln!("Tray could not find the preview window");
                 }
             }
-            "quit" => app.exit(0),
+            "quit" => {
+                eprintln!("Tray selected: Quit preview");
+                app.exit(0);
+            }
             _ => {}
         })
         .build(app)?;

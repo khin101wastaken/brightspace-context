@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline/promises';
 import { join } from 'node:path';
@@ -13,11 +14,20 @@ import { openSession } from './owner.mjs';
 import { probe, root } from './discovery.mjs';
 
 const script = fileURLToPath(new URL('./test-lifecycle.ps1', import.meta.url));
+// Command Prompt may have no PowerShell 7 on PATH. Use the Windows inbox host.
+const windowsPowerShell = join(
+  process.env.SystemRoot,
+  'System32/WindowsPowerShell/v1.0/powershell.exe',
+);
+const shell = existsSync(windowsPowerShell) ? windowsPowerShell : 'pwsh.exe';
+
 async function native(action, pid = 0, handle = 0) {
   const { stdout } = await promisify(execFile)(
-    'pwsh.exe',
+    shell,
     [
       '-NoProfile',
+      '-ExecutionPolicy',
+      'RemoteSigned',
       '-File',
       script,
       '-Launcher',
@@ -92,6 +102,7 @@ async function open(scenario) {
   }
   return {
     configure: (background) => native(background ? 'enable' : 'disable', pid),
+    waitForExit,
     async act(action) {
       if (action.startsWith('tray-')) {
         const result = await native(action, pid, handle);
@@ -102,6 +113,7 @@ async function open(scenario) {
       if (action === 'quit' || (action === 'close' && !scenario.background)) await waitForExit();
     },
     async observe() {
+      if (failure) throw failure;
       const window = finished ? 'exited' : await native('observe', pid, handle);
       hidden = window === 'hidden';
       const service = !!(await probe(slot));
@@ -161,7 +173,8 @@ if (process.argv[2] === '--preferences') {
   await checkPreferences();
 } else if (['--tray', '--manual-tray'].includes(process.argv[2])) {
   const manual = process.argv[2] === '--manual-tray';
-  if (manual && !process.stdin.isTTY) throw Error('Use an interactive PowerShell terminal');
+  if (manual && !process.stdin.isTTY) throw Error('Use an interactive Windows terminal');
+  let cancelled = false;
   const preview = await open({
     id: 'tray',
     ownership: 'existing',
@@ -184,11 +197,19 @@ if (process.argv[2] === '--preferences') {
           const answer = await input.question(
             `Right-click Brightspace Context · Isolated preview in the Windows tray (check hidden icons too), choose ${item}, then press Enter here. Type q to stop and clean up. `,
           );
-          if (answer.trim().toLowerCase() === 'q') throw Error('Tray check cancelled');
+          if (answer.trim().toLowerCase() === 'q') {
+            cancelled = true;
+            break;
+          }
+          if (action === 'tray-quit') await preview.waitForExit();
         } else {
           await preview.act(action);
         }
-        assert.deepEqual(await preview.observe(), {
+        const state = await preview.observe();
+        if (state.window === 'exited' && action === 'tray-open') {
+          throw Error('Preview exited before reopening. Check the Tray selected line above.');
+        }
+        assert.deepEqual(state, {
           window,
           service: true,
           sameOwner: true,
@@ -203,7 +224,11 @@ if (process.argv[2] === '--preferences') {
     throw error;
   }
   await preview.dispose();
-  console.log('Tray menu and independent owner checks passed');
+  console.log(
+    cancelled
+      ? 'Tray check cancelled. Cleanup complete.'
+      : 'Tray menu and independent owner checks passed',
+  );
 } else {
   const passed = await exerciseLifecycle({ open });
   for (const scenario of passed) console.log('Windows lifecycle passed:', scenario.id);

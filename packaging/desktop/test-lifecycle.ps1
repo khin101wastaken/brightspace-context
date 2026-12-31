@@ -42,13 +42,16 @@ public static class PreviewWindow {
     public static string IconBounds(IntPtr window) {
         // The sole tray-icon 0.27.0 icon in a new preview process uses id 1.
         var icon = new IconId { size = Marshal.SizeOf<IconId>(), window = window, id = 1 };
-        int result = Shell_NotifyIconGetRect(ref icon, out var bounds);
+        Rect bounds;
+        int result = Shell_NotifyIconGetRect(ref icon, out bounds);
         if (result != 0) return "unavailable " + result.ToString("X8");
         if (bounds.right <= bounds.left || bounds.bottom <= bounds.top) return "empty";
         return "registered";
     }
     public static void Click(IntPtr popup, IntPtr menu, int index) {
-        if (!GetMenuItemRect(IntPtr.Zero, menu, index, out var rect) || !GetCursorPos(out var original))
+        Rect rect;
+        long original;
+        if (!GetMenuItemRect(IntPtr.Zero, menu, index, out rect) || !GetCursorPos(out original))
             throw new Exception("Missing menu bounds");
         int x = (rect.left + rect.right) / 2, y = (rect.top + rect.bottom) / 2;
         long point = ((long)y << 32) | (uint)x;

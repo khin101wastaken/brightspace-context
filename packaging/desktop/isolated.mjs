@@ -120,8 +120,8 @@ export async function launch({
   try {
     await new Promise((resolve, reject) => {
       child.once('error', reject);
-      child.once('close', (code) =>
-        code === 0 ? resolve() : reject(new Error('Preview closed unexpectedly')),
+      child.once('close', (code, signal) =>
+        code === 0 ? resolve() : reject(new Error(`Preview closed unexpectedly (${signal ?? code})`)),
       );
     });
   } finally {
