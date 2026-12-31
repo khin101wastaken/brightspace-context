@@ -31,7 +31,15 @@ export async function createCompanion({directory,port=47653,budgetBytes,pairingC
   const tickets=new Map();let failedPairings=0,windowStart=Date.now();
   const documentLinks=createDocumentLinks();
   const browserPaired=()=>Boolean(client?.origin && client?.token);
+  // Chrome shares this preference across its two local workers. Keep only a
+  // recent observation for the current pairing, even when both sockets close.
+  let retrievalReport;
+  const recordRetrieval=enabled=>{retrievalReport={client,enabled,expires:performance.now()+150000};};
+  const automaticRetrieval=()=>retrievalReport?.client===client && performance.now()<retrievalReport.expires
+    ? retrievalReport.enabled : undefined;
   const manage=managementToken && createManagement({token:managementToken,directory,pairingCode,
+    automaticRetrieval,
+    changeRetrieval:enabled=>automaticRetrieval()===undefined?null:workerChannel.changeRetrieval(enabled),
     getScope:provider=>provider==='demo'?demo:{cache,requests},connected:provider=>workerChannel.connected(provider),browserPaired,
     revoke:documentLinks.revoke,getAnalytics:()=>analytics,port:()=>server.address().port});
   const send=(res,status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
@@ -86,6 +94,8 @@ export async function createCompanion({directory,port=47653,budgetBytes,pairingC
         const value=JSON.parse((await body(req,4096)).toString());
         if(!same(value.code?.trim().toLowerCase(),pairingCode)) {failedPairings++;scopedLog('pair.rejected',{code:'CODE_MISMATCH'});return send(res,403,{error:'Pairing code did not match.'});}
         const token=randomBytes(32).toString('hex');client={origin,token};
+        retrievalReport=undefined;
+        workerChannel.resetRetrieval();
         await vault.writeJson('pairing.json',client);
         scopedLog('pair.accepted',{origin});
         return send(res,200,{...session(),...await cache.stats()});
@@ -98,6 +108,16 @@ export async function createCompanion({directory,port=47653,budgetBytes,pairingC
       }
       if(!client || client.origin!==origin || !same(req.headers.authorization,`Bearer ${client.token}`)) {scopedLog('auth.rejected',{code:!client?'NOT_PAIRED':client.origin!==origin?'BROWSER_MISMATCH':'TOKEN_MISMATCH',origin});return send(res,401,{error:'Pair this extension with the companion first.',code:'PAIRING_REQUIRED'});}
       const authenticatedClient=client;
+      if(req.method==='POST' && url.pathname==='/v1/retrieval-state') {
+        if(provider!=='nyu') return send(res,404,{error:'Not found.'});
+        const value=JSON.parse((await body(req,128)).toString());
+        if(!value || Object.keys(value).length!==1 || typeof value.enabled!=='boolean')
+          return send(res,400,{error:'Expected a boolean retrieval preference.'});
+        if(client!==authenticatedClient) return send(res,401,{error:'Browser pairing changed. Retry with the current pairing.'});
+        // Allow one missed minute of the existing Chrome reconnect alarm.
+        recordRetrieval(value.enabled);
+        return send(res,200,{ok:true,control:!!manage});
+      }
       if(req.method==='POST' && url.pathname==='/v1/requests/course-activity') {
         if(provider!=='nyu') return send(res,400,{error:'Course activity is available for NYU Brightspace.'});
         const {operation,args,retry=false}=JSON.parse((await body(req,4096)).toString());
@@ -219,7 +239,8 @@ export async function createCompanion({directory,port=47653,budgetBytes,pairingC
       }
     } catch(error) {emit('http.failed',{route,code:'REQUEST_FAILED'});if(!res.headersSent) send(res,400,{error:error.message});else res.destroy();}
   });
-  const workerChannel=createWorkerChannel(server,{getClient:()=>client,isReady:()=>!!requests && !!demo,log:emit});
+  const workerChannel=createWorkerChannel(server,{getClient:()=>client,isReady:()=>!!requests && !!demo,
+    onRetrieval:manage?recordRetrieval:undefined,log:emit});
   server.requestTimeout=120000;
   try {await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});}
   catch(error){workerChannel.close();throw error;}

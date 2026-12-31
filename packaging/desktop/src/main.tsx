@@ -209,28 +209,32 @@ function Inspector({ item, close, preview }: { preview: boolean; item: Item; clo
 
 function Home({ status }: { status: Awaited<ReturnType<typeof getStatus>> }) {
   const demo = !!status && 'session' in status && status.session !== 'unknown';
-  const retrieval = useRetrieval(demo);
-  const live = useCompanion(status, retrieval.paused);
+  const [page, navigate] = useState<Page>(status ? 'Integrations' : 'Home');
+  const observe =
+    !demo && !!status && 'ownership' in status && status.ownership === 'owned' &&
+    (page === 'Settings' || page === 'Activity');
+  const retrieval = useRetrieval(demo, observe);
+  const live = useCompanion(status, demo ? retrieval.paused : null);
   const sync = useDemoCatalog(demo, live?.loading ?? false);
   const [state, set] = useState(() =>
     initial(new URLSearchParams(location.search).get('mode') || 'ready'),
   );
   const { mode, synced } = state;
-  const [page, navigate] = useState<Page>(live ? 'Integrations' : 'Home');
   const [fileId, pick] = useState<string | null>('pdf');
   const [eventId, inspect] = useState<string | null>('pdf');
   const [generation, reset] = useState(0);
   const [configured, configure] = useState(true);
   const prefs = usePreferences(!!live);
   const [samplePaused, pause] = useState(mode === 'paused');
-  const paused = demo ? retrieval.paused === true : samplePaused;
-  const pauseDisabled = !!live && (!demo || retrieval.paused === null || retrieval.busy);
+  const paused = live ? retrieval.paused === true : samplePaused;
+  const retrievalStatus = live && !demo && retrieval.paused === null ? 'Retrieval unknown' : undefined;
+  const pauseDisabled = !!live && (retrieval.paused === null || retrieval.busy);
   function recover() {
     if (mode === 'paused') pause(false);
     set(reduce(state, { type: 'recover' }));
   }
   function toggle() {
-    if (demo) retrieval.toggle();
+    if (live) retrieval.toggle();
     else if (mode === 'paused') recover();
     else pause(!paused);
   }
@@ -337,6 +341,7 @@ function Home({ status }: { status: Awaited<ReturnType<typeof getStatus>> }) {
             paused={paused}
             toggle={toggle}
             pauseDisabled={pauseDisabled}
+            retrievalStatus={retrievalStatus}
             pauseMessage={demo && retrieval.error ? 'Check pairing in Chrome.' : undefined}
           />
         ) : page === 'Integrations' ? (
@@ -365,6 +370,7 @@ function Home({ status }: { status: Awaited<ReturnType<typeof getStatus>> }) {
                     paused={paused}
                     toggle={toggle}
                     pauseDisabled={pauseDisabled}
+                    retrievalStatus={retrievalStatus}
                     time={time}
                   />
                 ) : (

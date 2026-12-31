@@ -133,7 +133,19 @@ test('sends exact GET request contract once with no retries', async (t) => {
   assert.equal(env.timeoutArgs.length, 4);
 });
 
-test('returns only version and connectionState, allows charset, ignores extras', async (t) => {
+test('ignores malformed retrieval preferences and unpaired reports', async (t) => {
+  stubEnv(t);
+  for (const automaticRetrieval of ['false', null, 0, { enabled: true }]) {
+    const payload = { ...okPayload(), automaticRetrieval };
+    const result = await readStatus(PORT, TOKEN, async () => jsonResponse(payload).response);
+    assert.deepEqual(result, { version: '1.2.3', connectionState: 'connected' });
+  }
+  const unpaired = { ...okPayload('1.2.3', 'unpaired', false), automaticRetrieval: false };
+  const result = await readStatus(PORT, TOKEN, async () => jsonResponse(unpaired).response);
+  assert.deepEqual(result, { version: '1.2.3', connectionState: 'unpaired' });
+});
+
+test('returns version and connectionState for older companions, allows charset, ignores extras', async (t) => {
   stubEnv(t);
   const cases = [
     ['0.0.0', 'unpaired', false, 'application/json'],

@@ -33,7 +33,14 @@ export async function withProfile(run, slot = randomBytes(16).toString('hex'), o
       session = await openSession(slot, onReady, profile, demoPort);
       if (session.ownership !== 'owned') throw Error('Unexpected companion');
     }
-    return await run({ profile, ownership, status: () => session.status(), restartCompanion });
+    return await run({
+      profile,
+      ownership,
+      status: () => session.status(),
+      readRetrieval: session.readRetrieval,
+      changeRetrieval: session.changeRetrieval,
+      restartCompanion,
+    });
   } finally {
     await session?.close();
     await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
@@ -46,6 +53,8 @@ export async function launch({
   ownership,
   checkDemo,
   retrieval,
+  readRetrieval,
+  changeRetrieval,
   catalog,
   codex,
   signal,
@@ -73,6 +82,9 @@ export async function launch({
         'codex',
         'register',
         'retrieval',
+        'retrieval-state',
+        'retrieval-pause',
+        'retrieval-resume',
         'pause',
         'resume',
         'background',
@@ -91,6 +103,15 @@ export async function launch({
       if (line === 'background-on' || line === 'background-off') {
         await saveBackground(preferences, line === 'background-on');
         if (child.stdin.writable) child.stdin.write('saved\n');
+        return;
+      }
+      if (['retrieval-state', 'retrieval-pause', 'retrieval-resume'].includes(line)) {
+        const owner = ownership === 'owned' && !checkDemo;
+        const enabled = !owner ? null : line === 'retrieval-state'
+          ? await readRetrieval?.()
+          : await changeRetrieval?.(line === 'retrieval-resume');
+        const state = enabled === true ? 'enabled' : enabled === false ? 'paused' : 'unknown';
+        if (child.stdin.writable) child.stdin.write(state + '\n');
         return;
       }
       if (line !== 'status') {

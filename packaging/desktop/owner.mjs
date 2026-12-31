@@ -4,6 +4,7 @@ import { basename, join } from 'node:path';
 import { probe, root, endpoint } from './discovery.mjs';
 import { acquire } from './lifecycle.mjs';
 import { selectCompanion } from './discovery-policy.mjs';
+import { createRetrievalReader } from './retrieval-reader.mjs';
 
 async function start(slot, onDemo, profile, port) {
   if (onDemo && (!profile || join(root, basename(profile)) !== profile))
@@ -84,7 +85,7 @@ async function start(slot, onDemo, profile, port) {
     } else if (outcome !== 'ready') throw Error('Unexpected service response');
     const handle = await probe(slot);
     if (!handle || !child.connected) throw Error('Missing service');
-    return { ...handle, stop };
+    return { ...handle, stop, retrieval: onDemo ? undefined : createRetrievalReader(child) };
   } catch (error) {
     await stop();
     throw error;
@@ -97,8 +98,18 @@ export async function openSession(slot, onDemo, profile, port = 0, legacy) {
   endpoint(slot);
   if (slot.startsWith('demo-') !== (typeof onDemo === 'function')) throw Error('Profile mismatch');
   await mkdir(root, { recursive: true, mode: 0o700 });
-  return acquire({
+  let owned;
+  const session = await acquire({
     probe: () => selectCompanion(() => probe(slot), legacy),
-    start: () => start(slot, onDemo, profile, port),
+    start: async () => {
+      owned = await start(slot, onDemo, profile, port);
+      return owned;
+    },
+  });
+  if (!owned?.retrieval) return session;
+  return Object.freeze({
+    ...session,
+    readRetrieval: () => owned.retrieval(),
+    changeRetrieval: enabled => typeof enabled === 'boolean' ? owned.retrieval(enabled) : null,
   });
 }

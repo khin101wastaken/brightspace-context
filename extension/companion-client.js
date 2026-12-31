@@ -6,9 +6,9 @@ import {assignmentAttachmentFormat} from './activity-protocol.js';
 export const COMPANION_URL='http://127.0.0.1:47653';
 const documentRequests=new Map();
 
-async function request(path,{token,method='GET',body,headers={},timeoutMs=30000,provider='nyu',signal}={},fetcher=fetch) {
+async function request(path,{token,method='GET',body,headers={},timeoutMs=30000,provider='nyu',signal,redirect}={},fetcher=fetch) {
   const timeout=AbortSignal.timeout(timeoutMs);
-  const response=await fetcher(COMPANION_URL+sourceEndpoint(path,provider),{method,headers:{...headers,...(token?{Authorization:`Bearer ${token}`}:{})},body,signal:signal?AbortSignal.any([signal,timeout]):timeout});
+  const response=await fetcher(COMPANION_URL+sourceEndpoint(path,provider),{method,headers:{...headers,...(token?{Authorization:`Bearer ${token}`}:{})},body,signal:signal?AbortSignal.any([signal,timeout]):timeout,...(redirect!==undefined?{redirect}:{})});
   const result=await response.json();
   if(!response.ok) throw Object.assign(new Error(result.error || `Companion request failed (HTTP ${response.status}).`),{status:response.status,code:result.code});
   return result;
@@ -92,4 +92,74 @@ async function fetchDocumentMetadata(metadata,token,fetcher,onPhase,signal,asser
   signal?.throwIfAborted();
   const saved=await request(`/v1/cache/uploads/${lookup.uploadId}`,{token,provider,signal,method:'PUT',body:blob,headers:{'Content-Type':format.mimeType}},fetcher);
   return {...saved,source:'brightspace'};
+}
+export function createRetrievalReporter(getSettings,fetcher=fetch,onControl) {
+  let running=null,dirty=false;
+  async function sendLatest() {
+    try {
+      const settings=await getSettings();
+      if(typeof settings?.token!=='string' || !settings.token.trim() || typeof settings.enabled!=='boolean') return;
+      const result=await request('/v1/retrieval-state',{
+        token:settings.token,method:'POST',body:JSON.stringify({enabled:settings.enabled}),
+        headers:{'Content-Type':'application/json'},timeoutMs:5000,redirect:'error',
+      },fetcher);
+      if(result?.control===true) onControl?.(settings.token);
+    } catch {
+      // Older or offline companions must never delay a local pause or resume.
+    }
+  }
+  // Serialize reads and sends. A change during a request needs one fresh read.
+  return ()=>{
+    dirty=true;
+    running??=(async()=>{
+      while(dirty) {
+        dirty=false;
+        await sendLatest();
+      }
+      running=null;
+    })();
+    return running;
+  };
+}
+
+// This socket carries only preference changes. It never claims retrieval work.
+export function createChromeRetrievalControl(apply,Socket=WebSocket) {
+  let socket,token;
+  function close() {
+    const old=socket;
+    socket=token=undefined;
+    old?.close();
+  }
+  function connect(pairingToken) {
+    if(socket && token===pairingToken) return;
+    close();
+    const current=new Socket(COMPANION_URL.replace('http:','ws:')+'/v1/retrieval-control');
+    socket=current;
+    token=pairingToken;
+    let ready=false;
+    current.onopen=()=>{
+      if(current===socket) current.send(JSON.stringify({type:'authenticate',token:pairingToken}));
+    };
+    current.onclose=current.onerror=()=>{if(current===socket) close();};
+    current.onmessage=async event=>{
+      if(current!==socket || current.readyState!==1) return;
+      let message;
+      try {message=JSON.parse(event.data);} catch {return;}
+      if(message?.type==='ready') ready=true;
+      if(!ready) return;
+      if(message?.type==='ping') current.send(JSON.stringify({type:'pong'}));
+      if(message?.type!=='retrieval-change' || typeof message.enabled!=='boolean' ||
+        typeof message.id!=='string' || !/^[a-f0-9-]{36}$/.test(message.id)) return;
+      let enabled=null;
+      try {
+        const actual=await apply(message.enabled,pairingToken,()=>current===socket && current.readyState===1);
+        if(actual===message.enabled) enabled=actual;
+      } catch {
+        // A missing or unverified write cannot confirm the desktop request.
+      }
+      if(current===socket && current.readyState===1)
+        current.send(JSON.stringify({type:'retrieval-result',id:message.id,enabled}));
+    };
+  }
+  return {connect,close};
 }

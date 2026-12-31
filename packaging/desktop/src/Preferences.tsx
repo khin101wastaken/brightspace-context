@@ -111,6 +111,7 @@ type PauseProps = {
   paused: boolean;
   toggle: () => void;
   pauseDisabled: boolean;
+  retrievalStatus?: string;
   pauseMessage?: string;
 };
 export function SettingsPage({
@@ -118,6 +119,7 @@ export function SettingsPage({
   paused,
   toggle,
   pauseDisabled,
+  retrievalStatus,
   pauseMessage,
 }: { prefs: ReturnType<typeof usePreferences> } & PauseProps) {
   const [tab, change] = useState('General');
@@ -200,7 +202,14 @@ export function SettingsPage({
         <>
           <h2>Fall 2026</h2>
           {option(Clock, 'Sync automatically')}
-          {option(Pause, 'Pause retrieval')}
+          {retrievalStatus ? (
+            <div className="setting" role="status">
+              <Pause />
+              {retrievalStatus}
+            </div>
+          ) : (
+            option(Pause, 'Pause retrieval')
+          )}
           {pauseMessage && <p role="status">{pauseMessage}</p>}
           <p>Pausing retrieval keeps cached files available.</p>
         </>

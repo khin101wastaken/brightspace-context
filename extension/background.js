@@ -1,7 +1,7 @@
 import {sourceStorage,sourceConfig,sourceKey} from './sources.js';
 import {createPrivateStorage} from './private-storage.js';
 import {downloadPlan,preflightFile,downloadState} from './file-downloads.js';
-import {pairCompanion,companionStatus,cacheDocument,syncCatalog,retryLoginRequests,setCompanionSettings} from './companion-client.js';
+import {pairCompanion,companionStatus,cacheDocument,syncCatalog,retryLoginRequests,setCompanionSettings,createRetrievalReporter,createChromeRetrievalControl} from './companion-client.js';
 import {scanSemester} from './semester.js';
 import {listBrightspaceSemesters,listSemesterCourses,readCourseOutline} from './brightspace-client.js';
 import {createRetrievalWorker} from './retrieval-worker.js';
@@ -16,9 +16,26 @@ async function retrievalSettings() {
   const settings=await privateStorage.get(['companionPairing','automaticRetrieval']);
   return {token:settings.companionPairing?.token,enabled:settings.automaticRetrieval!==false};
 }
+const control=createChromeRetrievalControl(setRetrieval);
+const reportRetrieval=createRetrievalReporter(retrievalSettings,fetch,control.connect);
+let settingChange=Promise.resolve();
+function setRetrieval(enabled,token,isCurrent) {
+  const change=settingChange.then(async()=>{
+    if(typeof enabled!=='boolean') throw new Error('Invalid retrieval setting.');
+    if(token && ((await retrievalSettings()).token!==token || !isCurrent())) throw new Error('Pairing changed.');
+    await privateStorage.set({automaticRetrieval:enabled});
+    if((await privateStorage.get('automaticRetrieval')).automaticRetrieval!==enabled)
+      throw new Error('Could not verify retrieval setting.');
+    await refreshRetrieval();
+    return enabled;
+  });
+  settingChange=change.catch(()=>{});
+  return change;
+}
 async function refreshRetrieval() {
   if(!retrievalWorker) return;
   for(const worker of Object.values(workers))worker.stop();
+  void reportRetrieval();
   const settings=await retrievalSettings();
   if(settings.enabled && settings.token) await Promise.all(Object.values(workers).map(worker=>worker.connect()));
   else await Promise.all(['nyu','demo'].map(provider=>sourceStorage(rootStorage,provider).set({retrievalStatus:{state:'paused',message:settings.enabled?'Pair the companion to enable retrieval.':'Automatic retrieval paused.'}})));
@@ -40,8 +57,16 @@ if(chrome.alarms?.onAlarm && chrome.runtime.onStartup) {
     busy:()=>Boolean(semesterTask),
     sync:semesterId=>syncSemester({semesterId,provider:'nyu'}),
   });
-  chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name==='retrieval-reconnect') {Promise.all(Object.values(workers).map(worker=>worker.connect())).catch(()=>{});autoSync.tick().catch(()=>{});}});
-  const start=async()=>{await chrome.alarms.create('retrieval-reconnect',{periodInMinutes:1});await Promise.all(Object.values(workers).map(worker=>worker.connect()));};
+  const reconnect=()=>{
+    void reportRetrieval();
+    return Promise.all(Object.values(workers).map(worker=>worker.connect()));
+  };
+  chrome.alarms.onAlarm.addListener(alarm=>{
+    if(alarm.name!=='retrieval-reconnect') return;
+    reconnect().catch(()=>{});
+    autoSync.tick().catch(()=>{});
+  });
+  const start=async()=>{await chrome.alarms.create('retrieval-reconnect',{periodInMinutes:1});await reconnect();};
   chrome.runtime.onStartup.addListener(()=>{start().catch(()=>{});});
   chrome.runtime.onInstalled.addListener(()=>{start().catch(()=>{});});
   start().catch(()=>{});
@@ -134,6 +159,7 @@ async function companionMessage(message) {
   if(message.type==='source-settings') {await rootStorage.set({activeSource:provider});return {provider};}
   if(provider==='hosted-demo') throw new Error('Choose NYU Brightspace or Local demo for companion features.');
   if(message.type==='disconnect-companion') {
+    control.close();
     for(const worker of Object.values(workers))worker.stop();
     await privateStorage.remove('companionPairing');
     await Promise.all(['nyu','demo'].map(provider=>sourceStorage(rootStorage,provider).set({retrievalStatus:{state:'unpaired',message:'Pair this browser to enable retrieval.'}})));
@@ -141,14 +167,14 @@ async function companionMessage(message) {
   }
   if(message.type==='pair-companion') {
     const result=await pairCompanion(message.code);
+    control.close();
     await privateStorage.pair(result);
     await refreshRetrieval();
     const {token,credential,storageKey,...stats}=result;return stats;
   }
   const pairing=(await privateStorage.get('companionPairing')).companionPairing;
   if(message.type==='retrieval-settings') {
-    if(typeof message.enabled!=='boolean') throw new Error('Invalid retrieval setting.');
-    await privateStorage.set({automaticRetrieval:message.enabled});await refreshRetrieval();return {enabled:message.enabled};
+    return {enabled:await setRetrieval(message.enabled)};
   }
   if(message.type==='retry-requests') {
     if(!pairing?.token) throw new Error('Pair the companion first.');

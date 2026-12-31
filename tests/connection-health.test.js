@@ -4,6 +4,8 @@ import {mkdir,mkdtemp,rm} from 'node:fs/promises';
 import path from 'node:path';
 import {WebSocket} from 'ws';
 import {createCompanion} from '../companion/server.js';
+import {readStatus,changeRetrieval} from '../packaging/desktop/status.mjs';
+import {once} from 'node:events';
 
 const origin=`chrome-extension://${'a'.repeat(32)}`;
 const managementToken='f'.repeat(64);
@@ -104,6 +106,43 @@ async function pair(app) {
   return token;
 }
 
+test('desktop reads only a recent preference from the current paired Chrome profile',async t=>{
+  const directory=await temporary(t);
+  const {app,closeApp}=await startCompanion(t,directory,[]);
+  const token=await pair(app);
+  const report=(value,authorization=token,source=origin,prefix='')=>fetch(app.url+prefix+'/v1/retrieval-state',{
+    method:'POST',headers:{Origin:source,Authorization:'Bearer '+authorization,'Content-Type':'application/json'},
+    body:JSON.stringify(value),
+  });
+  const desktop=provider=>readStatus(app.server.address().port,managementToken,fetch,provider);
+  assert.equal((await desktop()).automaticRetrieval,undefined);
+  assert.equal((await report({enabled:false})).status,200);
+  const paused=await desktop();
+  assert.equal(paused.automaticRetrieval,false);
+  assert.equal(paused.connectionState,'disconnected');
+  assert.equal((await desktop('demo')).automaticRetrieval,false);
+  assert.equal((await fetchStatus(app,'nyu',token)).status,401);
+  assert.equal((await report({enabled:true},managementToken)).status,401);
+  assert.equal((await report({enabled:true},token,'https://example.com')).status,403);
+  assert.equal((await report({enabled:true},token,'chrome-extension://'+'b'.repeat(32))).status,401);
+  assert.equal((await report({enabled:true},token,origin,'/demo-api')).status,404);
+  for(const value of [null,{}, {enabled:'false'}, {enabled:true,provider:'demo'}, {enabled:true,extra:'x'.repeat(128)}])
+    assert.equal((await report(value)).status,400);
+  assert.deepEqual(await desktop(),paused);
+  assert.equal((await report({enabled:true})).status,200);
+  assert.equal((await desktop()).automaticRetrieval,true);
+  const clock=t.mock.method(performance,'now',()=>Number.MAX_SAFE_INTEGER);
+  assert.equal((await desktop()).automaticRetrieval,undefined);
+  clock.mock.restore();
+  const replacement=await pair(app);
+  assert.equal((await desktop()).automaticRetrieval,undefined);
+  assert.equal((await report({enabled:false})).status,401);
+  assert.equal((await report({enabled:false},replacement)).status,200);
+  await closeApp();
+  const restarted=await startCompanion(t,directory,[]);
+  assert.equal((await fetchStatus(restarted.app,'nyu')).body.automaticRetrieval,undefined);
+});
+
 async function waitOpen(socket) {
   await new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>finish(reject,new Error('Socket open timed out.')),2000);
@@ -120,6 +159,55 @@ async function waitOpen(socket) {
     socket.once('error',onError);
   });
 }
+
+test('only an authenticated management request and matching Chrome reply change retrieval',async t=>{
+  const sockets=[];
+  const {app}=await startCompanion(t,await temporary(t),sockets);
+  const port=app.server.address().port;
+  const token=await pair(app);
+  const post=(path,auth,source,value)=>fetch(app.url+path,{
+    method:'POST',headers:{Origin:source,Authorization:'Bearer '+auth,'Content-Type':'application/json'},
+    body:JSON.stringify(value),
+  });
+  const command='/manage/api/retrieval';
+  const set=enabled=>changeRetrieval(port,managementToken,enabled);
+  const status=()=>readStatus(port,managementToken);
+  assert.equal((await post(command,token,app.url,{enabled:false})).status,401);
+  assert.equal((await post(command,managementToken,origin,{enabled:false})).status,403);
+  assert.equal((await post(command+'?library=demo',managementToken,app.url,{enabled:false})).status,400);
+  assert.equal((await post(command,managementToken,app.url,{enabled:'false'})).status,400);
+  assert.equal((await post('/v1/retrieval-state',token,origin,{enabled:true})).status,200);
+  assert.equal(await set(false),null);
+  const socket=new WebSocket(app.url.replace('http:','ws:')+'/v1/retrieval-control',{origin});
+  sockets.push(socket);
+  await waitOpen(socket);
+  const next=async()=>JSON.parse((await once(socket,'message'))[0].toString());
+  socket.send(JSON.stringify({type:'authenticate',token}));
+  assert.equal((await next()).type,'ready');
+  assert.equal((await status()).connectionState,'disconnected');
+  assert.equal((await status()).automaticRetrieval,true);
+  assert.equal((await fetchStatus(app,'demo')).body.connectionState,'disconnected');
+  assert.equal((await fetchStatus(app,'nyu')).body.connected,false);
+  const pending=set(false);
+  const request=await next();
+  assert.equal(request.type,'retrieval-change');
+  assert.equal(request.enabled,false);
+  assert.equal((await status()).automaticRetrieval,true);
+  assert.equal(await set(true),null);
+  socket.send(JSON.stringify({type:'retrieval-result',id:request.id,enabled:false}));
+  assert.equal(await pending,false);
+  assert.equal((await status()).automaticRetrieval,false);
+  const resume=set(true);
+  const second=await next();
+  socket.send(JSON.stringify({type:'retrieval-result',id:second.id,enabled:null}));
+  assert.equal(await resume,null);
+  assert.equal((await status()).automaticRetrieval,false);
+  const interrupted=set(true);
+  await next();
+  await pair(app);
+  assert.equal(await interrupted,null);
+  assert.equal((await status()).automaticRetrieval,undefined);
+});
 
 async function connectWorker(app,token,sockets,provider='nyu') {
   const socket=new WebSocket(workerUrl(app,provider),{origin});

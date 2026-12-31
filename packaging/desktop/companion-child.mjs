@@ -9,7 +9,7 @@ import { registrationState } from './registration.mjs';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { createCompanion } from '../../companion/server.js';
-import { readStatus } from './status.mjs';
+import { readStatus, changeRetrieval } from './status.mjs';
 import { projectCatalog } from './catalog-view.mjs';
 import { endpoint, receive, root } from './discovery.mjs';
 
@@ -156,6 +156,17 @@ async function serve(slot) {
         } catch {
           if (process.connected) process.send(null);
         }
+      });
+    } else {
+      // Only the owning launcher can control retrieval. Discovery stays health-only.
+      process.on('message', async (message) => {
+        if (closing || !['retrieval-state', 'retrieval-change'].includes(message?.action)) return;
+        const { id } = message;
+        if (!Number.isSafeInteger(id) || id < 1) return;
+        const enabled = message.action === 'retrieval-change'
+          ? await changeRetrieval(port, token, message.enabled)
+          : (await readStatus(port, token)).automaticRetrieval ?? null;
+        if (!closing && process.connected) process.send({ id, enabled });
       });
     }
     if (process.connected) process.send(demo ? { port, code: app.pairingCode } : 'ready');

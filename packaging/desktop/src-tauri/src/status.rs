@@ -161,6 +161,27 @@ pub async fn demo_registration(bridge: tauri::State<'_, Bridge>, register: bool)
 }
 
 #[tauri::command]
+pub async fn retrieval_state(bridge: tauri::State<'_, Bridge>, paused: Option<bool>) -> Result<Option<bool>, &'static str> {
+    let input = Arc::clone(bridge.0.as_ref().ok_or("unavailable")?);
+    tauri::async_runtime::spawn_blocking(move || {
+        let command: &[u8] = match paused {
+            None => b"retrieval-state\n",
+            Some(true) => b"retrieval-pause\n",
+            Some(false) => b"retrieval-resume\n",
+        };
+        let line = request(&input, command)?;
+        parse_retrieval_state(&line, paused)
+    }).await.map_err(|_| "unavailable")?
+}
+
+fn parse_retrieval_state(line: &str, requested: Option<bool>) -> Result<Option<bool>, &'static str> {
+    match line.trim_end_matches(['\r', '\n']) {
+        "unknown" if requested.is_none() => Ok(None),
+        _ => parse_retrieval(line, requested).map(Some),
+    }
+}
+
+#[tauri::command]
 pub async fn demo_retrieval(bridge: tauri::State<'_, Bridge>, paused: Option<bool>) -> Result<bool, &'static str> {
     let input = Arc::clone(bridge.0.as_ref().ok_or("unavailable")?);
     tauri::async_runtime::spawn_blocking(move || {
@@ -209,6 +230,19 @@ fn request(input: &Channel, command: &[u8]) -> Result<String, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn private_retrieval_read_preserves_unknown_and_rejects_extra_data() {
+        assert_eq!(parse_retrieval_state("enabled\n", Some(false)), Ok(Some(false)));
+        assert_eq!(parse_retrieval_state("paused\r\n", Some(true)), Ok(Some(true)));
+        assert_eq!(parse_retrieval_state("unknown\n", None), Ok(None));
+        assert!(parse_retrieval_state("unknown", Some(false)).is_err());
+        assert!(parse_retrieval_state("enabled", Some(true)).is_err());
+        assert!(parse_retrieval_state("paused", Some(false)).is_err());
+        assert!(parse_retrieval_state("paused token", None).is_err());
+        assert!(parse_retrieval_state("unavailable", None).is_err());
+        assert!(parse_retrieval("unknown", None).is_err());
+    }
+
     #[test]
     fn retrieval_accepts_only_confirmed_states() {
         assert_eq!(parse_retrieval("enabled\n", None), Ok(false));

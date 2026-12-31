@@ -20,7 +20,9 @@ The only durable file is `background.json`. Version 1 stores `{"version":1,"back
 
 Each window has its own temporary WebView2 directory. The companion child owns one temporary vault and one OS-assigned loopback listener with analytics disabled. On normal shutdown these temporary files and the public key are removed from `.cache/desktop-status`. Discovery only covers this isolated launcher. The installed tray, port 47653 and existing Chrome profile are outside this workflow.
 
-The child reads `/manage/api/status?library=nyu` using its own in-memory credential. The request timeout is 2.5 seconds and the body limit is 256 KiB. The WebView receives version, browser connection state, ownership and a session label, or a fixed error category. A browser connection alone cannot verify Brightspace sign-in or Codex registration. Other screens still use samples.
+The child reads `/manage/api/status?library=nyu` using its own in-memory credential. The request timeout is 2.5 seconds and the body limit is 256 KiB. The WebView receives version, browser connection state, ownership and a session label, or a fixed error category. A browser connection alone cannot verify Brightspace sign-in or Codex registration.
+
+Settings → Sync & retrieval and Activity let the owner pause or resume with paired Chrome. The launcher uses private child IPC. Chrome verifies the saved choice and stops or reconnects its workers before confirming. The control socket stays available during pause. The owner reads the preference on focus and every two seconds while visible. A missing or expired report shows **Retrieval unknown**. The standard isolated profile starts unpaired. Borrowers show unknown because signed discovery carries only health. The Chrome demo uses its own two-way controls. The remaining activity rows and sync settings use samples.
 
 Run `./test-status.ps1` in PowerShell after the isolated build for the two-window smoke test. It uses a unique group and closes both test windows. Run `npm test` for ownership, race, identity and cleanup tests and `cargo test` in `src-tauri` for the Rust parser.
 

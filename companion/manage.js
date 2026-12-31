@@ -12,7 +12,7 @@ const assets=new Map([
   ['/manage/icon.png',['../../extension/icons/icon-48.png','image/png']],
 ]);
 
-export function createManagement({token,directory,pairingCode,getScope,connected,browserPaired,revoke,getAnalytics,port}) {
+export function createManagement({token,directory,pairingCode,getScope,connected,browserPaired,automaticRetrieval,changeRetrieval,revoke,getAnalytics,port}) {
   if(typeof token!=='string' || !/^[a-f0-9]{64}$/.test(token)) throw new Error('Invalid management token.');
   const expected=Buffer.from('Bearer '+token);
   let register;
@@ -35,6 +35,22 @@ export function createManagement({token,directory,pairingCode,getScope,connected
     if(req.method==='POST' && url.pathname==='/manage/api/check-update') {
       return send(200,await checkUpdate());
     }
+    if(req.method==='POST' && url.pathname==='/manage/api/retrieval') {
+      if(url.search || req.headers['content-type']!=='application/json') return send(400,{error:'Invalid retrieval request.'});
+      const chunks=[];let length=0;
+      for await(const chunk of req) {
+        length+=chunk.length;
+        if(length>128) return send(413,{error:'Setting request is too large.'});
+        chunks.push(chunk);
+      }
+      let value;
+      try {value=JSON.parse(Buffer.concat(chunks).toString('utf8'));} catch {}
+      if(!value || Object.keys(value).length!==1 || typeof value.enabled!=='boolean')
+        return send(400,{error:'Expected a boolean retrieval preference.'});
+      const enabled=await changeRetrieval?.(value.enabled);
+      if(enabled!==value.enabled) return send(409,{error:'Chrome did not confirm the change.'});
+      return send(200,{enabled});
+    }
     const provider=url.searchParams.get('library') || 'nyu';
     if(!['nyu','demo'].includes(provider)) return send(400,{error:'Unknown library.'});
     const {cache,requests}=getScope(provider);
@@ -43,6 +59,7 @@ export function createManagement({token,directory,pairingCode,getScope,connected
       const isConnected=connected(provider);
       const connectionState=isConnected?'connected':browserPaired()?'disconnected':'unpaired';
       return send(200,{version:COMPANION_VERSION,pairingCode,connected:isConnected,connectionState,analytics:getAnalytics?.()?.status?.() || {enabled:false,configured:false},stats,pending,
+        automaticRetrieval:automaticRetrieval?.(),
         documents:documents.map(({id,title,courseTitle,extension,bytes,fetchedAt})=>({id,title,courseTitle,extension,bytes,fetchedAt}))});
     }
     if(req.method==='POST' && url.pathname==='/manage/api/analytics') {

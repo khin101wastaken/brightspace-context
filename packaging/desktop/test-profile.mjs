@@ -11,10 +11,13 @@ import { once } from 'node:events';
 
 test('isolated management reads expose only health and retire the profile on exit', async () => {
   let directory;
-  await withProfile(async ({ profile, status }) => {
+  await withProfile(async ({ profile, status, readRetrieval, changeRetrieval }) => {
     directory = profile;
     const expected = { version: COMPANION_VERSION, connectionState: 'unpaired' };
     assert.deepEqual(await status(), expected);
+    assert.equal(await readRetrieval(), null);
+    assert.equal(await changeRetrieval(false), null);
+    assert.equal(await changeRetrieval(true), null);
     assert.deepEqual(await status(), expected);
   });
   await assert.rejects(access(directory), { code: 'ENOENT' });
@@ -35,9 +38,14 @@ test(
     assert.deepEqual(sessions.map((s) => s.ownership).sort(), ['existing', 'existing', 'owned']);
     const owner = sessions.find((s) => s.ownership === 'owned');
     const [borrower, observer] = sessions.filter((s) => s !== owner);
+    assert.equal(await owner.readRetrieval(), null);
+    assert.equal(borrower.readRetrieval, undefined);
+    assert.equal(borrower.changeRetrieval, undefined);
+    assert.equal(observer.readRetrieval, undefined);
     await borrower.close();
     assert.deepEqual(await observer.status(), await owner.status());
     await owner.close();
+    assert.equal(await owner.readRetrieval(), null);
     assert.equal(await probe(slot), null);
     await assert.rejects(observer.status(), /unavailable/);
     const replacement = await openSession(slot);

@@ -46,6 +46,17 @@ function Test-PreviewWindow([bool]$first) {
         $null = Wait-PreviewLabel 'Check complete. '
         $null = Wait-PreviewLabel 'Running'
         $null = Wait-PreviewLabel 'Unpaired'
+        foreach ($label in 'Settings','Activity') {
+            $control = Wait-PreviewLabel $label
+            $control.SetFocus()
+            $control.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            if ($label -eq 'Settings') {
+                $tab = Wait-PreviewLabel 'Sync & retrieval'
+                $tab.SetFocus()
+                $tab.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+            }
+            $null = Wait-PreviewLabel 'Retrieval unknown'
+        }
     } finally {
         if ($window -and !$window.HasExited) { $null = $window.CloseMainWindow() }
         if (!$owner.WaitForExit(12000)) { throw 'Isolated launcher did not shut down.' }

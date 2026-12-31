@@ -83,7 +83,7 @@ async function readBoundedBody(response) {
   return { bytes };
 }
 
-function parseStatus(bytes) {
+function parseStatus(bytes, requested) {
   let data;
   try {
     data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
@@ -93,6 +93,11 @@ function parseStatus(bytes) {
   if (data === null || typeof data !== 'object' || Array.isArray(data)) {
     return { error: 'invalid' };
   }
+  if (requested !== undefined) {
+    return Object.keys(data).length === 1 && data.enabled === requested
+      ? { enabled: data.enabled }
+      : { error: 'invalid' };
+  }
   if (!hasOwn(data, 'version') || !hasOwn(data, 'connectionState') || !hasOwn(data, 'connected')) {
     return { error: 'invalid' };
   }
@@ -101,10 +106,25 @@ function parseStatus(bytes) {
   const matches =
     (connectionState === 'connected' && connected === true) ||
     ((connectionState === 'disconnected' || connectionState === 'unpaired') && connected === false);
-  return matches ? { version, connectionState } : { error: 'invalid' };
+  if (!matches) return { error: 'invalid' };
+  const status = { version, connectionState };
+  if (connectionState !== 'unpaired' && hasOwn(data, 'automaticRetrieval') && typeof data.automaticRetrieval === 'boolean') {
+    status.automaticRetrieval = data.automaticRetrieval;
+  }
+  return status;
 }
 
 export async function readStatus(port, token, fetcher = globalThis.fetch, provider = 'nyu') {
+  return managementRequest(port, token, fetcher, provider);
+}
+
+export async function changeRetrieval(port, token, enabled, fetcher = globalThis.fetch) {
+  if (typeof enabled !== 'boolean') return null;
+  const result = await managementRequest(port, token, fetcher, 'nyu', enabled);
+  return result.enabled ?? null;
+}
+
+async function managementRequest(port, token, fetcher, provider, enabled) {
   if (provider !== 'demo' && provider !== 'nyu') return { error: 'invalid' };
   if (!Number.isInteger(port) || port < 1024 || port > 65535 || port === 47653) {
     return { error: 'invalid' };
@@ -112,14 +132,19 @@ export async function readStatus(port, token, fetcher = globalThis.fetch, provid
   if (typeof token !== 'string' || !TOKEN_RE.test(token)) return { error: 'invalid' };
 
   const origin = `http://127.0.0.1:${port}`;
+  const writing = enabled !== undefined;
+  const path = writing ? '/manage/api/retrieval' : `/manage/api/status?library=${provider}`;
+  const headers = { Origin: origin, Authorization: `Bearer ${token}` };
+  if (writing) headers['Content-Type'] = 'application/json';
   let response;
   try {
-    response = await fetcher(`${origin}/manage/api/status?library=${provider}`, {
-      method: 'GET',
+    response = await fetcher(origin + path, {
+      method: writing ? 'POST' : 'GET',
+      ...(writing ? { body: JSON.stringify({ enabled }) } : {}),
       redirect: 'error',
       credentials: 'omit',
-      headers: { Origin: origin, Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(2500),
+      headers,
+      signal: AbortSignal.timeout(writing ? 4200 : 2500),
     });
     if (!response || typeof response !== 'object') return { error: 'unavailable' };
     if (response.status === 401 || response.status === 403) {
@@ -145,7 +170,7 @@ export async function readStatus(port, token, fetcher = globalThis.fetch, provid
   }
   try {
     const result = await readBoundedBody(response);
-    return result.error ? result : parseStatus(result.bytes);
+    return result.error ? result : parseStatus(result.bytes, enabled);
   } catch {
     return { error: 'unavailable' };
   }

@@ -135,18 +135,29 @@ export function Timeline({
   paused,
   toggle,
   pauseDisabled,
+  retrievalStatus,
   time,
-}: Selection & { paused: boolean; toggle: () => void; pauseDisabled: boolean; time: string }) {
+}: Selection & {
+  paused: boolean;
+  toggle: () => void;
+  pauseDisabled: boolean;
+  retrievalStatus?: string;
+  time: string;
+}) {
   const [filter, set] = useState('All');
   const visible: readonly Entry[] = activity(filter);
   return (
     <>
       <header>
         <h1>Activity</h1>
-        <button className="outline" onClick={toggle} disabled={pauseDisabled}>
-          {paused ? <Play /> : <Pause />}
-          {paused ? 'Resume' : 'Pause'} retrieval
-        </button>
+        {retrievalStatus ? (
+          <span role="status">{retrievalStatus}</span>
+        ) : (
+          <button className="outline" onClick={toggle} disabled={pauseDisabled}>
+            {paused ? <Play /> : <Pause />}
+            {paused ? 'Resume' : 'Pause'} retrieval
+          </button>
+        )}
       </header>
       <Tabs
         labels={['All', 'In progress', 'Completed', 'Failed']}
