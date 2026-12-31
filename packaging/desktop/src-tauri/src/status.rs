@@ -161,6 +161,28 @@ pub async fn demo_registration(bridge: tauri::State<'_, Bridge>, register: bool)
 }
 
 #[tauri::command]
+pub async fn demo_retrieval(bridge: tauri::State<'_, Bridge>, paused: Option<bool>) -> Result<bool, &'static str> {
+    let input = Arc::clone(bridge.0.as_ref().ok_or("unavailable")?);
+    tauri::async_runtime::spawn_blocking(move || {
+        let command: &[u8] = match paused {
+            None => b"retrieval\n",
+            Some(true) => b"pause\n",
+            Some(false) => b"resume\n",
+        };
+        let line = request(&input, command)?;
+        parse_retrieval(&line, paused)
+    }).await.map_err(|_| "unavailable")?
+}
+
+fn parse_retrieval(line: &str, requested: Option<bool>) -> Result<bool, &'static str> {
+    match line.trim_end_matches(['\r', '\n']) {
+        "paused" if requested != Some(false) => Ok(true),
+        "enabled" if requested != Some(true) => Ok(false),
+        _ => Err("unavailable"),
+    }
+}
+
+#[tauri::command]
 pub async fn demo_catalog(bridge: tauri::State<'_, Bridge>, sync: bool) -> Result<Catalog, &'static str> {
     let input = Arc::clone(bridge.0.as_ref().ok_or("unavailable")?);
     tauri::async_runtime::spawn_blocking(move || {
@@ -187,6 +209,16 @@ fn request(input: &Channel, command: &[u8]) -> Result<String, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retrieval_accepts_only_confirmed_states() {
+        assert_eq!(parse_retrieval("enabled\n", None), Ok(false));
+        assert_eq!(parse_retrieval("paused\r\n", Some(true)), Ok(true));
+        assert!(parse_retrieval("paused", Some(false)).is_err());
+        assert!(parse_retrieval("enabled", Some(true)).is_err());
+        assert!(parse_retrieval("paused extra", None).is_err());
+        assert!(parse_retrieval("unavailable", None).is_err());
+    }
+
     #[test]
     fn catalog_rejects_unexpected_fields_and_unknown_states() {
         for line in [

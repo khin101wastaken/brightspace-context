@@ -1,8 +1,8 @@
 # Brightspace Context - Development Roadmap
 
-About three people independently used the published extension for roughly a month with few issues. The publisher also confirmed Windows setup works. The public versions are Chrome 0.10.0, Windows 0.10.1 and Apple silicon preview 0.10.1.3. Next, test a signed-in NYU workflow on Apple silicon and compare it with Windows using matching 0.10.1.4 development builds. Grades are outside scope. Calendar, Linux and additional schools remain later work.
+The published pilot includes Chrome 0.10.0, Windows 0.10.1 and Apple silicon preview 0.10.1.3. The current priority is replacing the desktop shell with Tauri 2 while keeping the shared Node companion, Chrome extension and MCP. Finish Windows controls and upgrade testing before the signed-in Apple silicon pilot. Grades are outside scope. Calendar, Linux and additional schools remain later work.
 
-**19 done | 6 in_progress | 1 next | 2 planned | 0 research | 9 deferred**
+**20 done | 7 in_progress | 1 next | 3 planned | 0 research | 9 deferred**
 
 > Editable source: [roadmap.json](roadmap.json). Reusable structure: [roadmap.schema.json](roadmap.schema.json). Regenerate with `npm run roadmap`.
 
@@ -48,7 +48,13 @@ flowchart TB
     m_announcements["DONE<br/>Read course announcements in MCP"]:::done
     m_assignments["DONE<br/>Read assignment instructions and attachments in MCP"]:::done
     m_macos["IN PROGRESS<br/>macOS companion for NYU students"]:::in_progress
-    m_paired_pilot["NEXT<br/>Signed-in Mac pilot and Windows comparison"]:::next
+    m_paired_pilot["PLANNED<br/>Signed-in Mac pilot and Windows comparison"]:::planned
+  end
+  subgraph p_tauri["05 / Tauri desktop transition"]
+    direction LR
+    m_tauri_preview["DONE<br/>Isolated Windows desktop workflow"]:::done
+    m_tauri_controls["IN PROGRESS<br/>Connect Tauri to shared controls"]:::in_progress
+    m_tauri_upgrade["NEXT<br/>Windows upgrade and rollback"]:::next
   end
   subgraph p_web["Deferred / Hosted course-data access"]
     direction LR
@@ -120,6 +126,9 @@ flowchart TB
   m_pilot --> m_paired_pilot
   m_assignments --> m_paired_pilot
   m_announcements --> m_paired_pilot
+  m_tauri_preview --> m_tauri_controls
+  m_tauri_controls --> m_tauri_upgrade
+  m_tauri_upgrade --> m_paired_pilot
   m_paired_pilot --> m_desktop_release
   classDef done fill:#e8f5ee,stroke:#319465,color:#164b33,stroke-width:1.5px;
   classDef in_progress fill:#e0f2fe,stroke:#0284c7,color:#075985,stroke-width:2px;
@@ -556,9 +565,9 @@ Evidence:
 - The [public setup guide](https://brightspace-context.khin101.chatgpt.site/setup/) offers the ad hoc signed 0.10.1.3 preview for Apple silicon.
 - The [0.10.1.4 Mac workflow](https://github.com/khin101wastaken/brightspace-context/actions/runs/51882035555) verified a temporary Keychain, restart, menu bar process, packaged image readers and retrieval in Chromium using fictional courses. Signed-in NYU testing remains pending.
 
-### Signed-in Mac pilot and Windows comparison - NEXT
+### Signed-in Mac pilot and Windows comparison - PLANNED
 
-Start on a separate Apple silicon Mac with the matching 0.10.1.4 companion and bundled extension. Repeat the same tasks with the updated Windows pair. Record versions and redacted issues.
+After the desktop transition, start on a separate Apple silicon Mac with matching companion and extension builds. Repeat the same tasks with the updated Windows pair. Record versions and redacted issues.
 
 Acceptance:
 
@@ -570,7 +579,45 @@ Evidence:
 
 - The [Apple silicon preview](https://github.com/khin101wastaken/brightspace-context/actions/runs/51992498510) at ded2a66 passed automated tests on Avrea macOS 26 with fictional courses. Real NYU access on Mac and feedback on the updated Windows pair remain open.
 
-Prerequisites: Published extension pilot; Read assignment instructions and attachments in MCP; Read course announcements in MCP.
+Prerequisites: Published extension pilot; Read assignment instructions and attachments in MCP; Read course announcements in MCP; Windows upgrade and rollback.
+
+## 05 / Tauri desktop transition
+
+### Isolated Windows desktop workflow - DONE
+
+Exercise the five approved screens, the local demo and native tray with disposable profiles.
+
+Acceptance:
+
+- Pair Chrome, sync a semester, register Codex, restart the companion and retrieve an encrypted PDF.
+- Close and Quit respect ownership. The tray restores the original window and the background switch survives a restart.
+
+Evidence:
+
+- The isolated workflow passed pairing, catalog sync, registration and repeat PDF retrieval. All eight lifecycle cases and manual tray selection passed. See the [handoff](HANDOFF.md).
+
+### Connect Tauri to shared controls - IN PROGRESS
+
+Move new desktop features to Tauri. Keep one shell in charge of the companion. Reserve the old shell for critical fixes and rollback during the transition.
+
+Acceptance:
+
+- Chrome and Tauri agree on retrieval pause and resume. Cached content remains readable, and a paused worker stops accepting work.
+- Connect startup and sync controls with one scheduler per profile. Preserve consent, export expiry and recovery during outages.
+- If the old tray is active, block a second launch and explain how to close it. The installer handles the switch.
+
+Prerequisites: Isolated Windows desktop workflow.
+
+### Windows upgrade and rollback - NEXT
+
+Validate clean install, upgrade from 0.10.1.8 with the tray and MCP active, reboot and rollback. Retire the old shell after upgrade and recovery checks pass.
+
+Acceptance:
+
+- The installer stops the previous tray and worker before replacement. Pairing, encryption keys, cached files, jobs, consent and custom registrations survive.
+- Verify reopening and Quit in the packaged app before adopting the proposed background-on default for new users. Preserve existing choices and keep launch at sign-in separate.
+
+Prerequisites: Connect Tauri to shared controls.
 
 ## Deferred / Hosted course-data access
 

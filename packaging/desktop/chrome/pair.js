@@ -1,4 +1,9 @@
-import { pairCompanion, retryLoginRequests, COMPANION_URL } from './companion-client.js';
+import {
+  pairCompanion,
+  retryLoginRequests,
+  companionStatus,
+  COMPANION_URL,
+} from './companion-client.js';
 import { createPrivateStorage } from './private-storage.js';
 import { createRetrievalWorker } from './retrieval-worker.js';
 import {
@@ -9,6 +14,7 @@ import {
 import { scanSemester } from './semester.js';
 import { sourceStorage } from './sources.js';
 import { createRecovery } from './recovery.mjs';
+import { createRetrievalControl } from './retrieval.mjs';
 
 const storage = createPrivateStorage(chrome.storage);
 const provider = 'demo';
@@ -52,6 +58,82 @@ function disconnect() {
   worker = undefined;
   connected = false;
 }
+async function readEnabled() {
+  const { companionPairing, automaticRetrieval } = await storage.get([
+    'companionPairing',
+    'automaticRetrieval',
+  ]);
+  if (!token || companionPairing?.token !== token) throw Error();
+  return automaticRetrieval === undefined ? true : automaticRetrieval;
+}
+
+async function connectWorker() {
+  if (connected) return;
+  disconnect();
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      disconnect();
+      reject(Error());
+    }, 5000);
+    const current = createRetrievalWorker({
+      provider,
+      syncCatalogRequest,
+      getSettings: async () => ({ enabled: await readEnabled(), token }),
+      report({ state }) {
+        if (worker !== current) return;
+        if (state === 'connected' || state === 'disconnected') {
+          connected = state === 'connected';
+          clearTimeout(timer);
+          if (connected) resolve();
+          else reject(Error());
+        }
+      },
+    });
+    worker = current;
+    void current.connect();
+  });
+}
+
+const retrieval = createRetrievalControl({
+  read: readEnabled,
+  write: (automaticRetrieval) => storage.set({ automaticRetrieval }),
+  async apply(enabled) {
+    if (enabled) await connectWorker();
+    else disconnect();
+  },
+});
+
+function renderRetrieval(enabled) {
+  $('#retrieval').textContent = enabled ? 'Pause retrieval' : 'Resume retrieval';
+  $('#retry').disabled = !enabled;
+  document.body.dataset.retrieval = enabled ? 'enabled' : 'paused';
+}
+
+async function changeRetrieval(action) {
+  const button = $('#retrieval');
+  if (!token || document.body.getAttribute('aria-busy') === 'true') throw Error();
+  if (action === 'read') return retrieval(action);
+  if (button.disabled) throw Error();
+  button.disabled = true;
+  try {
+    const enabled = await retrieval(action);
+    renderRetrieval(enabled);
+    return enabled;
+  } catch (error) {
+    $('#status').textContent = 'Retrieval unavailable. Check the session and try again.';
+    throw error;
+  } finally {
+    button.disabled = false;
+  }
+}
+globalThis.previewRetrieval = changeRetrieval;
+$('#retrieval').onclick = async () => {
+  try {
+    await changeRetrieval(document.body.dataset.retrieval === 'paused' ? 'resume' : 'pause');
+  } catch {
+    /* The pairing tab already displays the error. */
+  }
+};
 const control = createRecovery({
   async pair(code) {
     // The companion logs CODE_MISMATCH but sends a bare 403 for a wrong code.
@@ -75,37 +157,18 @@ const control = createRecovery({
     return true;
   },
   async connect() {
-    if (connected) return;
-    disconnect();
-    await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        disconnect();
-        reject(Error());
-      }, 5000);
-      const current = createRetrievalWorker({
-        provider,
-        syncCatalogRequest,
-        getSettings: async () => ({ enabled: true, token }),
-        report({ state }) {
-          if (worker !== current) return;
-          if (state === 'connected') {
-            connected = true;
-            clearTimeout(timer);
-            resolve();
-          }
-          if (state === 'disconnected') {
-            connected = false;
-            clearTimeout(timer);
-            reject(Error());
-          }
-        },
-      });
-      worker = current;
-      void current.connect();
-    });
+    const enabled = await retrieval('read');
+    renderRetrieval(enabled);
+    if (enabled) await connectWorker();
+    else {
+      disconnect();
+      await companionStatus(token, fetch, { provider });
+    }
   },
   probe: () => listBrightspaceSemesters(fetch, { provider }),
-  retry: () => retryLoginRequests(token, fetch, { provider }),
+  retry: async () => {
+    if (await retrieval('read')) await retryLoginRequests(token, fetch, { provider });
+  },
   disconnect,
 });
 const messages = {
@@ -128,6 +191,7 @@ async function update(action) {
   document.body.dataset.state = result;
   $('form').hidden = !['unpaired', 'invalid'].includes(result);
   $('#controls').hidden = !$('form').hidden;
+  $('#retrieval').disabled = !token || !document.body.dataset.retrieval;
   if ($('form').hidden) $('#code').value = '';
   return result;
 }
@@ -137,6 +201,13 @@ $('form').onsubmit = (e) => {
 };
 $('#check').onclick = () => update(control.check());
 $('#retry').onclick = () => update(control.retry());
-addEventListener('pagehide', () => control.close(), { once: true });
+addEventListener(
+  'pagehide',
+  () => {
+    token = undefined;
+    control.close();
+  },
+  { once: true },
+);
 globalThis.checkDemo = () => update(control.check());
 await update(control.resume());

@@ -107,11 +107,18 @@ export function usePreferences(isolated: boolean) {
   };
 }
 
-type PauseProps = { paused: boolean; toggle: () => void };
+type PauseProps = {
+  paused: boolean;
+  toggle: () => void;
+  pauseDisabled: boolean;
+  pauseMessage?: string;
+};
 export function SettingsPage({
   prefs,
   paused,
   toggle,
+  pauseDisabled,
+  pauseMessage,
 }: { prefs: ReturnType<typeof usePreferences> } & PauseProps) {
   const [tab, change] = useState('General');
   const [checked, check] = useState(false);
@@ -124,7 +131,7 @@ export function SettingsPage({
         className="setting"
         role="switch"
         aria-checked={pause ? paused : !!flags[label]}
-        disabled={native && (busy || !prefs.backgroundReady)}
+        disabled={pause ? pauseDisabled : native && (busy || !prefs.backgroundReady)}
         onClick={() => {
           if (native) return updateBackground();
           if (pause) return toggle();
@@ -194,6 +201,7 @@ export function SettingsPage({
           <h2>Fall 2026</h2>
           {option(Clock, 'Sync automatically')}
           {option(Pause, 'Pause retrieval')}
+          {pauseMessage && <p role="status">{pauseMessage}</p>}
           <p>Pausing retrieval keeps cached files available.</p>
         </>
       )}

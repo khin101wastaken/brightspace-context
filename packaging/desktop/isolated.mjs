@@ -45,6 +45,7 @@ export async function launch({
   status,
   ownership,
   checkDemo,
+  retrieval,
   catalog,
   codex,
   signal,
@@ -71,6 +72,9 @@ export async function launch({
         'sync',
         'codex',
         'register',
+        'retrieval',
+        'pause',
+        'resume',
         'background',
         'background-on',
         'background-off',
@@ -91,7 +95,13 @@ export async function launch({
       }
       if (line !== 'status') {
         if (!catalog || !codex || !checkDemo || ownership !== 'owned') throw Error('Demo required');
-        if (line === 'sync' && (await checkDemo()) !== 'demo-ready') throw Error('Sign in first');
+        if (['retrieval', 'pause', 'resume'].includes(line)) {
+          const enabled = await retrieval(line === 'retrieval' ? 'read' : line);
+          if (child.stdin.writable) child.stdin.write(enabled ? 'enabled\n' : 'paused\n');
+          return;
+        }
+        if (line === 'sync' && (!(await retrieval('read')) || (await checkDemo()) !== 'demo-ready'))
+          throw Error('Demo retrieval unavailable');
         const data = ['codex', 'register'].includes(line) ? await codex(line) : await catalog(line);
         if (child.stdin.writable) child.stdin.write(JSON.stringify(data) + '\n');
         return;
@@ -121,7 +131,9 @@ export async function launch({
     await new Promise((resolve, reject) => {
       child.once('error', reject);
       child.once('close', (code, signal) =>
-        code === 0 ? resolve() : reject(new Error(`Preview closed unexpectedly (${signal ?? code})`)),
+        code === 0
+          ? resolve()
+          : reject(new Error(`Preview closed unexpectedly (${signal ?? code})`)),
       );
     });
   } finally {

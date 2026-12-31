@@ -6,7 +6,7 @@ test(
   'Chrome demo pairs, expires, explicitly retries and reopens its sealed session',
   { timeout: 65000 },
   async () => {
-    await withChrome(async ({ page, status, restart, checkDemo, catalog }) => {
+    await withChrome(async ({ page, status, restart, checkDemo, catalog, retrieval }) => {
       const requests = [];
       page.on('request', (r) => {
         const u = new URL(r.url());
@@ -16,6 +16,7 @@ test(
       const state = async (value) =>
         page.waitForSelector('body[data-state="' + value + '"]', { timeout: 7000 });
       await state('unpaired');
+      await assert.rejects(retrieval('pause'));
       assert.equal((await status()).connectionState, 'unpaired');
       // Change one digit in memory without logging either code.
       await page.evaluate(() => {
@@ -32,6 +33,7 @@ test(
       await state('ready');
       assert.equal((await status()).connectionState, 'connected');
       assert.equal(await checkDemo(), 'demo-ready');
+      assert.equal(await retrieval('read'), true);
       assert.deepEqual(await catalog('catalog'), { state: 'idle', saved: null });
       await catalog('sync');
       let result;
@@ -108,6 +110,7 @@ test(
         ),
       );
       await page.close();
+      await assert.rejects(retrieval('resume'));
       assert.equal(await checkDemo(), 'demo');
       for (let i = 0; i < 30 && (await status()).connectionState === 'connected'; i++)
         await new Promise((r) => setTimeout(r, 100));
@@ -117,8 +120,18 @@ test(
       assert.equal(await reopened.checkDemo(), 'demo-ready');
       assert.deepEqual(await catalog('catalog'), result);
       assert.equal((await status()).connectionState, 'connected');
+      await reopened.page.click('#retrieval');
+      await reopened.page.waitForSelector('body[data-retrieval="paused"]');
+      assert.equal(await reopened.retrieval('read'), false);
+      assert.equal(await reopened.checkDemo(), 'demo-ready');
+      const paused = await restart();
+      assert.equal(await paused.retrieval('read'), false);
+      assert.equal((await status()).connectionState, 'disconnected');
+      assert.deepEqual(await catalog('catalog'), result);
+      assert.equal(await paused.retrieval('resume'), true);
+      assert.equal((await status()).connectionState, 'connected');
       // A non-extension page cannot receive even the temporary pairing code.
-      const other = await reopened.context.newPage();
+      const other = await paused.context.newPage();
       assert.equal(
         await other.evaluate(async () => (await globalThis.previewPairingCode()) === null),
         true,

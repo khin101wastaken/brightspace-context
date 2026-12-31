@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useRef, useState } from 'react';
 import { Folder, FileText, RefreshCw } from 'lucide-react';
 import type { LiveStatus } from './Companion';
+import type { useRetrieval } from './useRetrieval';
 
 type Course = {
   courseId: string;
@@ -85,10 +86,12 @@ export function DemoCatalog({
   live,
   sync,
   page,
+  retrieval,
 }: {
   live: LiveStatus;
   sync: ReturnType<typeof useDemoCatalog>;
   page: string;
+  retrieval: ReturnType<typeof useRetrieval>;
 }) {
   const {
     data: { saved, state },
@@ -126,7 +129,12 @@ export function DemoCatalog({
         </div>
         <button
           className="primary"
-          disabled={busy || live.loading || (running && !error) || (!ready && !error)}
+          disabled={
+            busy ||
+            live.loading ||
+            (running && !error) ||
+            (!error && (!ready || retrieval.paused !== false || retrieval.busy))
+          }
           onClick={() => {
             void read(!error);
           }}
@@ -135,10 +143,20 @@ export function DemoCatalog({
           {error ? 'Check status' : running ? 'Syncing…' : 'Sync now'}
         </button>
       </header>
-      {!ready && <p>Check the demo session in Integrations to sync.</p>}
+      {retrieval.paused && <p>Retrieval paused. Resume in Chrome or Settings to sync.</p>}
+      {!ready && !retrieval.paused && <p>Check the demo session in Integrations to sync.</p>}
       {saved && state !== 'ready' && <p>Saved catalog · {time}</p>}
       <header>
         <h2>{page === 'Library' ? 'Course outlines' : 'Recent activity'}</h2>
+        {page === 'Activity' && (
+          <button
+            className="outline"
+            disabled={retrieval.busy || retrieval.paused === null}
+            onClick={retrieval.toggle}
+          >
+            {retrieval.paused ? 'Resume' : 'Pause'} retrieval
+          </button>
+        )}
       </header>
       {page === 'Library' ? (
         <>

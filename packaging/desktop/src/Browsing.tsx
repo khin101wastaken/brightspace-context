@@ -134,15 +134,16 @@ export function Timeline({
   choose,
   paused,
   toggle,
+  pauseDisabled,
   time,
-}: Selection & { paused: boolean; toggle: () => void; time: string }) {
+}: Selection & { paused: boolean; toggle: () => void; pauseDisabled: boolean; time: string }) {
   const [filter, set] = useState('All');
   const visible: readonly Entry[] = activity(filter);
   return (
     <>
       <header>
         <h1>Activity</h1>
-        <button className="outline" onClick={toggle}>
+        <button className="outline" onClick={toggle} disabled={pauseDisabled}>
           {paused ? <Play /> : <Pause />}
           {paused ? 'Resume' : 'Pause'} retrieval
         </button>

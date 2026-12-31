@@ -7,7 +7,14 @@ import { withProfile } from './isolated.mjs';
 async function stage(profile, path, port) {
   const origin = 'http://127.0.0.1:' + port;
   await cp(join(profile, 'runtime', 'extension'), path, { recursive: true });
-  for (const file of ['pair.html', 'pair.css', 'pair.js', 'recovery.mjs', 'action.js']) {
+  for (const file of [
+    'pair.html',
+    'pair.css',
+    'pair.js',
+    'recovery.mjs',
+    'retrieval.mjs',
+    'action.js',
+  ]) {
     await copyFile(new URL('./chrome/' + file, import.meta.url), join(path, file));
   }
   await writeFile(
@@ -60,20 +67,43 @@ export async function withChrome(run, { headless = true } = {}) {
           await page.goto(url);
           await page.waitForSelector('body[data-state]', { timeout: 10000 });
           if (page.url() !== url) throw Error('Unexpected pairing page');
-          async function checkDemo() {
+          async function evaluate(action, timeout) {
             const page = context.pages().find((tab) => tab.url() === url);
-            if (!page) return 'demo';
+            if (!page) throw Error('Pairing tab unavailable');
             let timer;
             try {
-              const evidence = await Promise.race([
+              return await Promise.race([
                 page.evaluate(
-                  (url) => (location.href === url ? globalThis.checkDemo() : 'closed'),
-                  url,
+                  ({ url, action }) => {
+                    if (location.href !== url) return null;
+                    return action === 'check'
+                      ? globalThis.checkDemo()
+                      : globalThis.previewRetrieval(action);
+                  },
+                  { url, action },
                 ),
-                new Promise((resolve) => {
-                  timer = setTimeout(resolve, 1250);
+                new Promise((_, reject) => {
+                  timer = setTimeout(() => reject(Error('Browser unavailable')), timeout);
                 }),
               ]);
+            } finally {
+              clearTimeout(timer);
+            }
+          }
+          async function retrieval(action) {
+            if (!['read', 'pause', 'resume'].includes(action))
+              throw Error('Invalid retrieval operation');
+            const enabled = await evaluate(action, action === 'resume' ? 5500 : 2000);
+            if (
+              typeof enabled !== 'boolean' ||
+              (action !== 'read' && enabled !== (action === 'resume'))
+            )
+              throw Error('Retrieval unavailable');
+            return enabled;
+          }
+          async function checkDemo() {
+            try {
+              const evidence = await evaluate('check', 1250);
               return evidence === 'ready'
                 ? 'demo-ready'
                 : evidence === 'expired'
@@ -81,11 +111,9 @@ export async function withChrome(run, { headless = true } = {}) {
                   : 'demo';
             } catch {
               return 'demo';
-            } finally {
-              clearTimeout(timer);
             }
           }
-          return { context, page, checkDemo };
+          return { context, page, checkDemo, retrieval };
         } catch (error) {
           await context.close();
           throw error;

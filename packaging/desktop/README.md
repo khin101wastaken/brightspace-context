@@ -45,6 +45,8 @@ The launcher loads staged copies of the checkout’s client, protected storage, 
 
 After pairing and checking connections, open **Home** and choose **Sync now**. The disposable companion queues fictional semester 990001. Chrome reads the semester, courses and nested outlines and returns the snapshot through the authenticated retrieval worker. The companion verifies and encrypts the catalog. Home shows the saved time, two courses and nine items. Open **Library** to browse the outlines or use Ctrl+K to find a title. The scan downloads no files. The demo LMS can add a reading for a subsequent refresh. The queue deduplicates successful requests for 30 seconds.
 
+Use **Pause retrieval** in Settings → Sync & retrieval, Activity or the Chrome pairing tab. Chrome saves the choice in the temporary profile and stops the worker. The catalog stays visible and Sync now is disabled. Resume from either app to reconnect. The desktop reads the Chrome setting on focus and every two seconds while visible. Keep the pairing tab open. A closed tab or unavailable pairing disables the control. The setting survives a Chrome restart within the same disposable profile.
+
 The owning launcher uses private child IPC for the fixed demo sync, catalog reads and demo registration. Tauri receives the registration state, job state and a bounded projection of the saved semester. It includes all course headers and up to 100 outline entries. Pairing credentials, cookies, descriptions, URLs and raw errors stay outside the WebView. The existing discovery pipe still carries health only. Saved outlines remain visible during session expiry. After restoring access, check connections before syncing again.
 
 ## Isolated Codex registration and retrieval
@@ -55,7 +57,7 @@ Run `npm run test:codex` on Windows with Chrome and the Codex CLI available. The
 
 The companion and MCP use temporary copies of the checkout modules alongside the staged Chrome extension. The browser and both Node processes validate the same ephemeral origin. A restart preserves this runtime and vault until the preview closes. The native `npm run test:session` workflow exercises registration, restart and recovery through the preview. The browser and desktop tests use fresh disposable profiles for each run.
 
-Run `npm run test:chrome` to check incorrect codes, pairing, encrypted demo outlines, expiry, explicit retry and a full Chrome restart with the same temporary profile. After `npm run build:isolated`, run `npm run test:session` on Windows with PowerShell 7 to exercise Sync now, Home, Library and session recovery through UI Automation. These tests do not exercise live NYU authentication.
+Run `npm run test:chrome` to check incorrect codes, pairing, encrypted demo outlines, expiry, explicit retry and pause across a full Chrome restart with the same temporary profile. After `npm run build:isolated`, run `npm run test:session` on Windows with PowerShell 7 to exercise Sync now, Home, Library, pause and resume in both directions and session recovery through UI Automation. These tests do not exercise live NYU authentication.
 
 ## Fixture preview
 

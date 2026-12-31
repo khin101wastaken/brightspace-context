@@ -37,7 +37,13 @@ flowchart TB
     m_announcements["DONE<br/>Read course announcements in MCP"]:::done
     m_assignments["DONE<br/>Read assignment instructions and attachments in MCP"]:::done
     m_macos["IN PROGRESS<br/>macOS companion for NYU students"]:::in_progress
-    m_paired_pilot["NEXT<br/>Signed-in Mac pilot and Windows comparison"]:::next
+    m_paired_pilot["PLANNED<br/>Signed-in Mac pilot and Windows comparison"]:::planned
+  end
+  subgraph p_tauri["05 / Tauri desktop transition"]
+    direction LR
+    m_tauri_preview["DONE<br/>Isolated Windows desktop workflow"]:::done
+    m_tauri_controls["IN PROGRESS<br/>Connect Tauri to shared controls"]:::in_progress
+    m_tauri_upgrade["NEXT<br/>Windows upgrade and rollback"]:::next
   end
   subgraph p_web["Deferred / Hosted course-data access"]
     direction LR
@@ -109,6 +115,9 @@ flowchart TB
   m_pilot --> m_paired_pilot
   m_assignments --> m_paired_pilot
   m_announcements --> m_paired_pilot
+  m_tauri_preview --> m_tauri_controls
+  m_tauri_controls --> m_tauri_upgrade
+  m_tauri_upgrade --> m_paired_pilot
   m_paired_pilot --> m_desktop_release
   classDef done fill:#e8f5ee,stroke:#319465,color:#164b33,stroke-width:1.5px;
   classDef in_progress fill:#e0f2fe,stroke:#0284c7,color:#075985,stroke-width:2px;

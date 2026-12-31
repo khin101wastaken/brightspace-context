@@ -1,5 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { RefreshCw, SquareTerminal } from 'lucide-react';
 
 type Health = {
@@ -25,11 +25,22 @@ export async function getStatus(): Promise<Result | null> {
   }
 }
 
-export function useCompanion(initial: Result | null) {
+export function useCompanion(initial: Result | null, paused: boolean | null) {
   const [result, set] = useState(initial);
   const [loading, busy] = useState(false);
   const [checked, mark] = useState(false);
   const [registration, setRegistration] = useState('Unknown');
+  useEffect(() => {
+    // Recheck the session when a paused worker reconnects.
+    if (
+      paused !== false ||
+      !result ||
+      !('session' in result) ||
+      result.connectionState !== 'disconnected'
+    )
+      return;
+    void refresh();
+  }, [paused]);
   async function checkRegistration(register: boolean) {
     try {
       const state = await invoke<string>('demo_registration', { register });
@@ -57,8 +68,9 @@ export function useCompanion(initial: Result | null) {
     mark(true);
   }
   if (!result) return null;
-  const chrome =
-    'error' in result
+  const chrome = paused
+    ? 'Paused'
+    : 'error' in result
       ? 'Unknown'
       : { connected: 'Connected', disconnected: 'Disconnected', unpaired: 'Unpaired' }[
           result.connectionState
@@ -68,7 +80,7 @@ export function useCompanion(initial: Result | null) {
 
 export type LiveStatus = NonNullable<ReturnType<typeof useCompanion>>;
 
-export function CompanionPanel({ live }: { live: LiveStatus }) {
+export function CompanionPanel({ live, paused }: { live: LiveStatus; paused: boolean }) {
   const { result, chrome, refresh, loading, checked } = live;
   const available = 'version' in result;
   const demo = available && result.session !== 'unknown';
@@ -109,16 +121,20 @@ export function CompanionPanel({ live }: { live: LiveStatus }) {
           <div>
             Google Chrome
             <small>
-              {demo
-                ? result.session === 'demo-ready'
-                  ? 'Local demo · Signed in'
-                  : result.session === 'demo-expired'
-                    ? 'Local demo · Sign-in required'
-                    : 'Local demo · Session unknown'
-                : 'NYU · Brightspace session unknown'}
+              {paused
+                ? 'Local demo · Retrieval paused'
+                : demo
+                  ? result.session === 'demo-ready'
+                    ? 'Local demo · Signed in'
+                    : result.session === 'demo-expired'
+                      ? 'Local demo · Sign-in required'
+                      : 'Local demo · Session unknown'
+                  : 'NYU · Brightspace session unknown'}
             </small>
           </div>
-          <span className={chrome === 'Connected' ? 'online' : ''}>{chrome}</span>
+          <span className={!paused && chrome === 'Connected' ? 'online' : ''}>
+            {paused ? 'Paused' : chrome}
+          </span>
         </div>
       </div>
       {demo && (
@@ -151,13 +167,15 @@ export function CompanionPanel({ live }: { live: LiveStatus }) {
       )}
       {demo && (
         <p>
-          {chrome === 'Unpaired'
-            ? 'Pair in the isolated Chrome tab, then check connections.'
-            : result.session === 'demo-expired'
-              ? 'Restore demo access in Chrome and retry in the pairing tab.'
-              : chrome === 'Disconnected'
-                ? 'Reopen the pairing tab in the isolated Chrome profile.'
-                : 'Use Check connections to refresh the demo session.'}
+          {paused
+            ? 'Resume retrieval in Settings or Chrome.'
+            : chrome === 'Unpaired'
+              ? 'Pair in the isolated Chrome tab, then check connections.'
+              : result.session === 'demo-expired'
+                ? 'Restore demo access in Chrome and retry in the pairing tab.'
+                : chrome === 'Disconnected'
+                  ? 'Reopen the pairing tab in the isolated Chrome profile.'
+                  : 'Use Check connections to refresh the demo session.'}
         </p>
       )}
       <p role="status">

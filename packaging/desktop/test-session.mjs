@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { launch } from './isolated.mjs';
 import { withChrome } from './chrome-profile.mjs';
+import assert from 'node:assert/strict';
 
 async function verify(action) {
   await promisify(execFile)(
@@ -30,6 +31,33 @@ await withChrome(async (session) => {
     await page.waitForSelector('body[data-state="ready"]', { timeout: 8000 });
     await verify('ready');
     await verify('sync');
+    async function checkRetrieval(enabled) {
+      const state = enabled ? 'enabled' : 'paused';
+      await page.waitForSelector(`body[data-retrieval="${state}"]`, { timeout: 8000 });
+      assert.equal(
+        await page.evaluate(
+          async () => (await chrome.storage.local.get('automaticRetrieval')).automaticRetrieval,
+        ),
+        enabled,
+      );
+      const connection = enabled ? 'connected' : 'disconnected';
+      for (let i = 0; i < 30; i++) {
+        if ((await session.status()).connectionState === connection) return;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      throw Error('Worker did not reach ' + connection);
+    }
+    await verify('pause');
+    await checkRetrieval(false);
+    assert.equal(await session.checkDemo(), 'demo-ready');
+    await checkRetrieval(false);
+    await page.click('#retrieval');
+    await checkRetrieval(true);
+    await verify('resumed');
+    await page.click('#retrieval');
+    await checkRetrieval(false);
+    await verify('resume');
+    await checkRetrieval(true);
     const { state, saved } = await session.catalog('catalog');
     if (state !== 'ready' || saved.complete !== 2 || saved.entryCount !== 9)
       throw Error('Expected two verified demo courses and nine outline entries');

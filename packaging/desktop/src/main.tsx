@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { getStatus, useCompanion, CompanionPanel, type LiveStatus } from './Companion';
 import { DemoCatalog, useDemoCatalog } from './DemoCatalog';
+import { useRetrieval } from './useRetrieval';
 import {
   Search,
   House,
@@ -207,8 +208,9 @@ function Inspector({ item, close, preview }: { preview: boolean; item: Item; clo
 }
 
 function Home({ status }: { status: Awaited<ReturnType<typeof getStatus>> }) {
-  const live = useCompanion(status);
   const demo = !!status && 'session' in status && status.session !== 'unknown';
+  const retrieval = useRetrieval(demo);
+  const live = useCompanion(status, retrieval.paused);
   const sync = useDemoCatalog(demo, live?.loading ?? false);
   const [state, set] = useState(() =>
     initial(new URLSearchParams(location.search).get('mode') || 'ready'),
@@ -220,13 +222,16 @@ function Home({ status }: { status: Awaited<ReturnType<typeof getStatus>> }) {
   const [generation, reset] = useState(0);
   const [configured, configure] = useState(true);
   const prefs = usePreferences(!!live);
-  const [paused, pause] = useState(mode === 'paused');
+  const [samplePaused, pause] = useState(mode === 'paused');
+  const paused = demo ? retrieval.paused === true : samplePaused;
+  const pauseDisabled = !!live && (!demo || retrieval.paused === null || retrieval.busy);
   function recover() {
     if (mode === 'paused') pause(false);
     set(reduce(state, { type: 'recover' }));
   }
   function toggle() {
-    if (mode === 'paused') recover();
+    if (demo) retrieval.toggle();
+    else if (mode === 'paused') recover();
     else pause(!paused);
   }
   const cached = !demo && mode !== 'loading' && mode !== 'empty';
@@ -327,10 +332,16 @@ function Home({ status }: { status: Awaited<ReturnType<typeof getStatus>> }) {
       />
       <main key={page}>
         {page === 'Settings' ? (
-          <SettingsPage prefs={prefs} paused={paused} toggle={toggle} />
+          <SettingsPage
+            prefs={prefs}
+            paused={paused}
+            toggle={toggle}
+            pauseDisabled={pauseDisabled}
+            pauseMessage={demo && retrieval.error ? 'Check pairing in Chrome.' : undefined}
+          />
         ) : page === 'Integrations' ? (
           live ? (
-            <CompanionPanel live={live} />
+            <CompanionPanel live={live} paused={demo && paused} />
           ) : (
             <Integrations
               mode={mode}
@@ -342,7 +353,7 @@ function Home({ status }: { status: Awaited<ReturnType<typeof getStatus>> }) {
             />
           )
         ) : demo && live ? (
-          <DemoCatalog live={live} sync={sync} page={page} />
+          <DemoCatalog live={live} sync={sync} page={page} retrieval={retrieval} />
         ) : (
           <>
             <article>
@@ -353,6 +364,7 @@ function Home({ status }: { status: Awaited<ReturnType<typeof getStatus>> }) {
                     choose={inspect}
                     paused={paused}
                     toggle={toggle}
+                    pauseDisabled={pauseDisabled}
                     time={time}
                   />
                 ) : (

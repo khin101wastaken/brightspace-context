@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][int]$Launcher,
-    [Parameter(Mandatory)][ValidateSet('initial','ready','expired','close','sync','saved','register')][string]$Action
+    [Parameter(Mandatory)][ValidateSet('initial','ready','expired','close','sync','saved','register','pause','resumed','resume')][string]$Action
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
@@ -35,7 +35,46 @@ function Invoke-Control([string]$text) {
     $button.SetFocus()
     $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
-if ($Action -in 'sync','saved') {
+function Open-Retrieval {
+    Invoke-Control 'Settings'
+    $tab = Wait-SessionLabel 'Sync & retrieval'
+    $tab.SetFocus()
+    $tab.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+}
+function Wait-Retrieval([string]$expected) {
+    $control = Wait-SessionLabel 'Pause retrieval'
+    for ($i=0; $i -lt 50; $i++) {
+        if ($control.Current.IsEnabled) {
+            $toggle = $null
+            if ($control.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$toggle)) {
+                if ($toggle.Current.ToggleState -eq $expected) { return $toggle }
+            }
+        }
+        Start-Sleep -Milliseconds 150
+    }
+    $patterns = $control.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName }
+    throw "Retrieval switch did not reach $expected ($($control.Current.ControlType.ProgrammaticName), $patterns)"
+}
+if ($Action -in 'pause','resumed','resume') {
+    if ($Action -eq 'pause') {
+        Open-Retrieval
+        (Wait-Retrieval 'Off').Toggle()
+        $null = Wait-Retrieval 'On'
+        Invoke-Control 'Library'
+        $null = Wait-SessionLabel 'Urban garden field guide'
+        if ((Wait-SessionLabel 'Sync now').Current.IsEnabled) { throw 'Sync allowed while paused' }
+        Open-Retrieval
+    } elseif ($Action -eq 'resumed') {
+        $null = Wait-Retrieval 'Off'
+    } else {
+        $null = Wait-Retrieval 'On'
+        Invoke-Control 'Activity'
+        Invoke-Control 'Resume retrieval'
+        Open-Retrieval
+        $null = Wait-Retrieval 'Off'
+        Invoke-Control 'Integrations'
+    }
+} elseif ($Action -in 'sync','saved') {
     Invoke-Control 'Home'
     if ($Action -eq 'sync') {
         $null=Wait-SessionLabel 'No semester synced'
