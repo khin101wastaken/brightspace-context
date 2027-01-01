@@ -223,6 +223,11 @@ function Home({
 }) {
   const demo = !!status && 'session' in status && status.session !== 'unknown';
   const [page, navigate] = useState<Page>(status ? 'Integrations' : 'Home');
+  const titleSuffix =
+    appMode === 'production' ? '' : demo ? ' (local demo)' : ' (fixtures)';
+  useEffect(() => {
+    document.title = 'Brightspace Context — ' + page + titleSuffix;
+  }, [page, titleSuffix]);
   const observe =
     !demo && !!status && 'ownership' in status && status.ownership === 'owned' &&
     (page === 'Settings' || page === 'Activity');
@@ -279,7 +284,6 @@ function Home({
   const [browser, showBrowser] = useState(false);
   function go(next: Page) {
     navigate(next);
-    document.title = 'Brightspace Context — ' + next + (demo ? ' (local demo)' : ' (fixtures)');
   }
   function reveal(id: string) {
     pick(id);

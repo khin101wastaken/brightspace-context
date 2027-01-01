@@ -1,6 +1,7 @@
 {
-  "productName": "Brightspace Context Preview",
-  "identifier": "app.brightspacecontext.preview",
+  "productName": "Brightspace Context",
+  "version": "0.10.1",
+  "identifier": "app.brightspacecontext.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -10,7 +11,7 @@
   "app": {
     "windows": [
       {
-        "title": "Brightspace Context — Fixture preview",
+        "title": "Brightspace Context",
         "width": 1280,
         "height": 800,
         "minWidth": 360,
@@ -22,7 +23,8 @@
     }
   },
   "bundle": {
-    "active": false,
+    "active": true,
+    "targets": ["nsis"],
     "icon": [
       "icons/icon.ico"
     ]

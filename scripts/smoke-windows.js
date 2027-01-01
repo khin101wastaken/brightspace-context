@@ -234,10 +234,14 @@ export async function smokeWindows(payload) {
     assert.equal(repeated.documents[0].id,listed.documents[0].id);
     await companion.waitForOutput(/DEBUG http\.request/);
     console.log(`PASS: payload inventory, bundled Node ${manifest.nodeVersion}, normal/verbose launchers with spaces, fresh-cache startup, pairing, PDF/PPTX/DOCX bytes and module notes through packaged MCP, isolated demo website/documents/discovery queue, catalog-sync tools, restart persistence.`);
-    if(manifest.files.some(file=>file.path==='Brightspace Context.exe')) {
+    if(manifest.files.some(file=>file.path==='Brightspace Context.exe') && manifest.desktopShell!=='tauri') {
       await client.close();client=null;
       await companion.stop();companion=null;
       await smokeTray(payload,directory);
+    } else if(manifest.desktopShell==='tauri') {
+      assert.ok(manifest.files.some(file=>file.path==='Brightspace Context.exe'),'Missing Tauri executable');
+      assert.ok(manifest.files.some(file=>file.path==='app/companion/sync-scheduler.js'),'Missing sync-scheduler.js');
+      console.log('PASS: Tauri payload includes Brightspace Context.exe and companion/sync-scheduler.js (native lifecycle tested separately).');
     }
   } finally {
     await client?.close();await companion?.stop();

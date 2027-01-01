@@ -128,6 +128,12 @@ async function main() {
       report.checks.push('setup stopped the running tray and its worker before replacing the payload');
     }
     assert.equal((await verifyPayload(install)).version,nextManifest.version);
+    if(nextManifest.desktopShell==='tauri') {
+      assert.ok(nextManifest.files.some(file=>file.path==='Brightspace Context.exe'),'upgraded Tauri executable missing');
+      assert.ok(nextManifest.files.some(file=>file.path==='app/companion/sync-scheduler.js'),'upgraded sync-scheduler.js missing');
+      await assert.rejects(stat(path.join(install,'Brightspace Context.exe.config')),error=>error.code==='ENOENT');
+      report.checks.push('upgraded Tauri payload includes sync-scheduler.js and removes obsolete Brightspace Context.exe.config');
+    }
     report.checks.push('upgrade reused the previous directory without /DIR and replaced every inventoried payload file');
     assert.equal(digest(await readFile(pairingFile)),pairingHash);
     companion=await startCompanion(path.join(install,'runtime/node.exe'),install,cache,0,true,true);

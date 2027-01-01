@@ -212,7 +212,7 @@ export function CompanionPanel({
         {demo
           ? 'Session checks use fictional courses in the local demo.'
           : 'Only this profile’s companion and browser connection are checked.'}{' '}
-        {demo ? 'Use Home to sync the demo semester.' : 'Course data and settings are samples.'}
+        {demo ? 'Use Home to sync the demo semester.' : production ? 'Integrations and Settings use the local companion. Home, Library and Activity show sample data.' : 'Course data and settings are samples.'}
       </p>
     </article>
   );

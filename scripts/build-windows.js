@@ -36,6 +36,12 @@ export async function buildWindows() {
   await lstat(compiler).catch(()=>{throw new Error('Inno Setup compiler not found. Set BRIGHTSPACE_ISCC to ISCC.exe. See docs/WINDOWS-INSTALLER.md.');});
   const npm=process.env.npm_execpath;
   if(!npm || !path.isAbsolute(npm)) throw new Error('Run this builder using npm run build:windows.');
+  const desktopDir=path.join(root,'packaging/desktop');
+  const tauriDir=path.join(desktopDir,'src-tauri');
+  const cargoHome=process.env.CARGO_HOME || (process.env.USERPROFILE?path.join(process.env.USERPROFILE,'.cargo'):'');
+  const bundledCargo=cargoHome?path.join(cargoHome,'bin','cargo.exe'):'';
+  const cargo=process.env.BRIGHTSPACE_CARGO || (bundledCargo && await lstat(bundledCargo).then(()=>true,()=>false)?bundledCargo:'cargo');
+  if(process.env.BRIGHTSPACE_CARGO) await lstat(cargo).catch(()=>{throw new Error('Cargo not found at BRIGHTSPACE_CARGO.');});
   const work=path.join(root,'.cache/windows-installer',`${version}-${randomUUID()}`),payload=path.join(work,'payload'),app=path.join(payload,'app');
   const downloads=path.join(root,'.cache/build-downloads'),release=path.join(root,'dist');
   await Promise.all([mkdir(app,{recursive:true}),mkdir(downloads,{recursive:true}),mkdir(release,{recursive:true})]);
@@ -50,18 +56,11 @@ export async function buildWindows() {
   for(const name of ['node.exe','LICENSE']) await cp(path.join(nodeDirectory,name),path.join(payload,'runtime',name));
   const launcher=await readFile(path.join(root,'packaging/windows/Start Companion.cmd'),'utf8');
   await writeFile(path.join(payload,'Start Companion.cmd'),launcher.replace(/\r?\n/g,'\r\n'));
-  const csc=path.join(process.env.WINDIR,'Microsoft.NET/Framework64/v4.0.30319/csc.exe');
   const tray=path.join(payload,'Brightspace Context.exe');
-  const icon=path.join(work,'tray.ico'),png=await readFile(path.join(root,'extension/icons/icon-32.png'));
-  const iconHeader=Buffer.from([0,0,1,0,1,0,32,32,0,0,1,0,32,0,0,0,0,0,22,0,0,0]);
-  iconHeader.writeUInt32LE(png.length,14);
-  await writeFile(icon,Buffer.concat([iconHeader,png]));
-  const assemblyVersion=path.join(work,'AssemblyVersion.cs');
-  await writeFile(assemblyVersion,`[assembly: System.Reflection.AssemblyInformationalVersion("${version}")]\n`);
-  run(csc,['/nologo','/target:winexe','/optimize+','/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll',
-    `/win32icon:${icon}`,`/win32manifest:${path.join(root,'packaging/windows/CompanionTray.manifest')}`,
-    `/out:${tray}`,path.join(root,'packaging/windows/CompanionTray.cs'),assemblyVersion]);
-  await cp(path.join(root,'packaging/windows/CompanionTray.exe.config'),tray+'.config');
+  const tauriTargetDir=path.join(tauriDir,'target');
+  run(process.execPath,[npm,'run','build'],{cwd:desktopDir});
+  run(cargo,['build','--release','--features','custom-protocol','--offline','--target-dir',tauriTargetDir],{cwd:tauriDir});
+  await cp(path.join(tauriTargetDir,'release','brightspace-home.exe'),tray);
   // Windows checkouts may use CRLF. HTML parsing normalizes newlines before
   // executing inline scripts, so hash and emit the same normalized source.
   let guide=(await readFile(path.join(root,'packaging/windows/SETUP.html'),'utf8')).replace(/\r\n/g,'\n');
@@ -70,14 +69,15 @@ export async function buildWindows() {
   guide=guide.replace('sha256-PLACEHOLDER',`sha256-${createHash('sha256').update('\n'+script).digest('base64')}`);
   await writeFile(path.join(payload,'SETUP.html'),guide);
   const files=await inventory(payload);
-  await writeFile(path.join(payload,'PAYLOAD.json'),JSON.stringify({version,extensionVersion,platform:'windows-x64',...provenance,nodeVersion:config.nodeVersion,nodeArchiveSha256:config.nodeSha256,files},null,2)+'\n');
+  const desktopShell='tauri';
+  await writeFile(path.join(payload,'PAYLOAD.json'),JSON.stringify({version,extensionVersion,platform:'windows-x64',desktopShell,...provenance,nodeVersion:config.nodeVersion,nodeArchiveSha256:config.nodeSha256,files},null,2)+'\n');
   assertSourceUnchanged(provenance);
   run(compiler,['/Q',`/DPayloadDir=${payload}`,`/DReleaseDir=${release}`,`/DAppVersion=${version}`,path.join(root,'packaging/windows/installer.iss')]);
   const artifact=path.join(release,`BrightspaceContext-${version}-windows-x64-setup.exe`);
   const checksum=hash(await readFile(artifact));
   assertSourceUnchanged(provenance);
   await writeFile(artifact+'.sha256',`${checksum}  ${path.basename(artifact)}\n`);
-  await writeFile(path.join(release,'latest-build.json'),JSON.stringify({version,extensionVersion,platform:'windows-x64',...provenance,nodeVersion:config.nodeVersion,nodeArchiveSha256:config.nodeSha256,artifact,artifactName:path.basename(artifact),payload,sha256:checksum},null,2)+'\n');
+  await writeFile(path.join(release,'latest-build.json'),JSON.stringify({version,extensionVersion,platform:'windows-x64',desktopShell,...provenance,nodeVersion:config.nodeVersion,nodeArchiveSha256:config.nodeSha256,artifact,artifactName:path.basename(artifact),payload,sha256:checksum},null,2)+'\n');
   console.log(`Installer: ${artifact}\nSHA-256: ${checksum}\nPayload: ${payload}`);
   return {artifact,payload};
 }

@@ -43,11 +43,20 @@ WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
 UninstallDisplayName=Brightspace Context
+#ifdef LegacyUpgradeFixture
 UninstallDisplayIcon={app}\runtime\node.exe
+#else
+UninstallDisplayIcon={app}\Brightspace Context.exe
+#endif
 SetupLogging=yes
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
+
+[InstallDelete]
+#ifndef LegacyUpgradeFixture
+Type: files; Name: "{app}\Brightspace Context.exe.config"
+#endif
 
 [Files]
 #ifdef LegacyUpgradeFixture
