@@ -6,6 +6,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {BUILD_ROOT,assertSourceUnchanged} from '../scripts/build-common.js';
 import {preparePublicDownload} from '../scripts/prepare-public-download.js';
+import {checkUpdate,SETUP_URL} from '../companion/update-check.js';
 
 const commit='a'.repeat(40),runtimeHash='b'.repeat(64);
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -133,4 +134,35 @@ test('clean release staging contains the policy, review steps, demo API and all 
   assert.equal(pdf.slice(start,start+4),'xref');
   assert.match((await demo('d2l/api/le/1.82/990101/content/modules/991002')).Description.Html,/east gate/);
   assert.equal((await demo('library')).initial.length,2);
+});
+
+test('H07 generated setup HTML at 25 MiB and 25 MiB + 1 byte works with checkUpdate for both platforms',async t=>{
+  const {site,version,writeBuild,prepare}=await fixture(t);
+  for(const size of [25*1024*1024,25*1024*1024+1]) {
+    await writeBuild('windows-x64',Buffer.alloc(size,1));
+    await writeBuild('macos-arm64',Buffer.alloc(size,2));
+    const downloads=await prepare();
+    const expectedSuffix=size>25*1024*1024?'.html':'';
+    assert.ok(downloads.windows.url.endsWith(`-windows-x64-setup.exe${expectedSuffix}`));
+    assert.ok(downloads.macos.url.endsWith(`-macos-arm64.dmg${expectedSuffix}`));
+    const html=await readFile(path.join(site,'setup/index.html'),'utf8');
+    const fetchSetup=async()=>({
+      ok:true,status:200,url:SETUP_URL,redirected:false,
+      headers:new Headers({'content-type':'text/html; charset=utf-8'}),
+      body:new ReadableStream({start(c){c.enqueue(new TextEncoder().encode(html));c.close();}}),
+    });
+    for(const [platform,arch,currentVersion,expectedStatus,expectedAvailable] of [
+      ['win32','x64','0.10.9.0','update_available',true],
+      ['win32','x64',version,'up_to_date',false],
+      ['win32','x64','0.10.9.2','ahead',false],
+      ['darwin','arm64','0.10.9.0','update_available',true],
+      ['darwin','arm64',version,'up_to_date',false],
+      ['darwin','arm64','0.10.9.2','ahead',false],
+    ]) {
+      const checked=await checkUpdate({fetch:fetchSetup,platform,arch,currentVersion});
+      assert.equal(checked.status,expectedStatus,`${size} ${platform} ${currentVersion}`);
+      assert.equal(checked.updateAvailable,expectedAvailable);
+      assert.equal(checked.latestVersion,version);
+    }
+  }
 });

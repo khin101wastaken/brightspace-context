@@ -23,23 +23,22 @@ function extractHandle(value, requireStop) {
   if (!isObject(value)) {
     return null;
   }
-  let statusFn;
+  let statusFn = null;
   let stopFn = null;
   try {
     statusFn = value.status;
-    if (typeof statusFn !== 'function') {
-      return null;
-    }
-    if (requireStop) {
-      stopFn = value.stop;
-      if (typeof stopFn !== 'function') {
-        return null;
-      }
-    }
+  } catch {
+    statusFn = null;
+  }
+  if (!requireStop) {
+    return typeof statusFn === 'function' ? { handle: value, statusFn, stopFn } : null;
+  }
+  try {
+    stopFn = value.stop;
   } catch {
     return null;
   }
-  return { handle: value, statusFn, stopFn };
+  return typeof stopFn === 'function' ? { handle: value, statusFn, stopFn } : null;
 }
 
 function parseHealth(value) {
@@ -71,6 +70,9 @@ function parseHealth(value) {
 async function createSession(entry, ownership) {
   const { handle, statusFn, stopFn } = entry;
   try {
+    if (typeof statusFn !== 'function') {
+      throw unavailable();
+    }
     parseHealth(await statusFn.call(handle));
   } catch {
     if (ownership === 'owned') {

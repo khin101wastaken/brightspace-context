@@ -544,3 +544,40 @@ test('ignores inert markup and ambiguous base-relative installers',async()=>{
     assert.equal(result.status,'malformed');
   }
 });
+
+test('H07 accepts exact split installer links and rejects chunks, checksums, suffixes and wrong platforms',async()=>{
+  for(const [platform,arch,accepted,rejected] of [
+    ['win32','x64',[
+      '/downloads/BrightspaceContext-0.10.2-windows-x64-setup.exe.html',
+      'https://brightspace-context.khin101.chatgpt.site/downloads/BrightspaceContext-0.10.2-windows-x64-setup.exe.html',
+    ],[
+      '/downloads/BrightspaceContext-0.10.2-windows-x64-setup.exe.part1',
+      '/downloads/BrightspaceContext-0.10.2-windows-x64-setup.exe.sha256',
+      '/downloads/BrightspaceContext-0.10.2-windows-x64-setup.exe.html.zip',
+      '/downloads/BrightspaceContext-0.10.2-windows-x64-setup.exe.htm',
+      '/downloads/BrightspaceContext-0.10.2-windows-x64-setup.exe.html?x=1',
+      '/downloads/BrightspaceContext-0.10.2-macos-arm64.dmg.html',
+      'https://evil.example/downloads/BrightspaceContext-0.10.2-windows-x64-setup.exe.html',
+    ]],
+    ['darwin','arm64',[
+      '/downloads/BrightspaceContext-0.10.2-macos-arm64.dmg.html',
+      'https://brightspace-context.khin101.chatgpt.site/downloads/BrightspaceContext-0.10.2-macos-arm64.dmg.html',
+    ],[
+      '/downloads/BrightspaceContext-0.10.2-macos-arm64.dmg.part1',
+      '/downloads/BrightspaceContext-0.10.2-macos-arm64.dmg.sha256',
+      '/downloads/BrightspaceContext-0.10.2-macos-arm64.dmg.html.bak',
+      '/downloads/BrightspaceContext-0.10.2-macos-arm64.dmg.htm',
+      '/downloads/BrightspaceContext-0.10.2-macos-arm64.dmg.html#top',
+      '/downloads/BrightspaceContext-0.10.2-windows-x64-setup.exe.html',
+      'https://evil.example/downloads/BrightspaceContext-0.10.2-macos-arm64.dmg.html',
+    ]],
+  ]) {
+    for(const href of accepted) {
+      const res=await checkUpdate({platform,arch,currentVersion:'0.10.1.6',fetch:async()=>htmlResponse(pageWithLinks(href))});
+      assert.equal(res.status,'update_available',href);
+      assert.equal(res.latestVersion,'0.10.2');
+    }
+    const bad=await checkUpdate({platform,arch,currentVersion:'0.10.1.6',fetch:async()=>htmlResponse(pageWithLinks(...rejected))});
+    assert.equal(bad.status,'malformed',platform);
+  }
+});

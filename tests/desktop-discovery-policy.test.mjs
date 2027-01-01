@@ -149,3 +149,20 @@ test('sanitizes sync throws and async rejections at every step', async () => {
   }
   assert.equal(second, 2);
 });
+
+test('rejects array handle with callable status without second legacy check', async () => {
+  let legacyCalls = 0;
+  let statusCalls = 0;
+  const arrayWithStatus = Object.assign([], {
+    status() {
+      statusCalls += 1;
+    },
+  });
+  const legacy = async () => {
+    legacyCalls += 1;
+    return 'clear';
+  };
+  await assertUnavailable(selectCompanion(async () => arrayWithStatus, legacy));
+  assert.equal(legacyCalls, 1);
+  assert.equal(statusCalls, 0);
+});

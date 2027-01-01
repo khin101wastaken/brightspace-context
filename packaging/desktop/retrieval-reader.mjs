@@ -26,6 +26,8 @@ export function createRetrievalReader(child, timeoutMs) {
         child.off('message', onMessage);
         child.off('disconnect', onFail);
         child.off('error', onFail);
+        child.off('exit', onFail);
+        child.off('close', onFail);
         pending = null;
         resolve(value);
       };
@@ -40,6 +42,8 @@ export function createRetrievalReader(child, timeoutMs) {
       child.on('message', onMessage);
       child.on('disconnect', onFail);
       child.on('error', onFail);
+      child.on('exit', onFail);
+      child.on('close', onFail);
       timer = setTimeout(onFail, timeoutMs ?? (writing ? 4800 : 3200));
       try {
         const message = writing

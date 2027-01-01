@@ -11,14 +11,14 @@ const WINDOWS_X64={
   id:'windows-x64',
   label:'Windows x64',
   preview:false,
-  hrefPattern:/^(?:https:\/\/brightspace-context\.khin101\.chatgpt\.site)?\/downloads\/BrightspaceContext-([0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(?:\.[0-9]{1,9})?)-windows-x64-setup\.exe$/,
+  hrefPattern:/^(?:https:\/\/brightspace-context\.khin101\.chatgpt\.site)?\/downloads\/BrightspaceContext-([0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(?:\.[0-9]{1,9})?)-windows-x64-setup\.exe(?:\.html)?$/,
 };
 
 const MACOS_ARM64={
   id:'macos-arm64',
   label:'Mac arm64 preview',
   preview:true,
-  hrefPattern:/^(?:https:\/\/brightspace-context\.khin101\.chatgpt\.site)?\/downloads\/BrightspaceContext-([0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(?:\.[0-9]{1,9})?)-macos-arm64\.dmg$/,
+  hrefPattern:/^(?:https:\/\/brightspace-context\.khin101\.chatgpt\.site)?\/downloads\/BrightspaceContext-([0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(?:\.[0-9]{1,9})?)-macos-arm64\.dmg(?:\.html)?$/,
 };
 
 function resolveTarget(platform,arch) {

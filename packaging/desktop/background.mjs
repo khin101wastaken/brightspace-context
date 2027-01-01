@@ -58,17 +58,51 @@ async function writeAtomic(directory, target, enabled, fs) {
   }
 }
 
+const queues = new Map();
+
+// Single-process serialization only. Approximates NTFS $UpCase with 1:1 BMP
+// uppercase folding (e.g. Greek σ/ς -> Σ, preserving ß distinct from SS). Does
+// not coordinate separate processes, symlinks/junctions, or 8.3 aliases; the
+// production owner must enforce single-instance ownership.
+function queueKey(target) {
+  const resolved = path.resolve(target);
+  if (process.platform !== 'win32') return resolved;
+  return [...resolved]
+    .map((ch) => {
+      if (ch.length !== 1) return ch;
+      const upper = ch.toUpperCase();
+      return upper.length === 1 ? upper : ch;
+    })
+    .join('');
+}
+
+function serialize(target, work) {
+  const key = queueKey(target);
+  const previous = queues.get(key) ?? Promise.resolve();
+  const current = previous.then(work);
+  const release = () => {
+    if (queues.get(key) === tail) queues.delete(key);
+  };
+  const tail = current.then(release, release);
+  queues.set(key, tail);
+  return current;
+}
+
 export async function loadBackground(directory, fs = defaultFs) {
   const target = path.join(directory, FILE);
-  const existing = await readExisting(target, fs);
-  if (!existing) return false;
-  if (existing.version === 0) await writeAtomic(directory, target, existing.enabled, fs);
-  return existing.enabled;
+  return serialize(target, async () => {
+    const existing = await readExisting(target, fs);
+    if (!existing) return false;
+    if (existing.version === 0) await writeAtomic(directory, target, existing.enabled, fs);
+    return existing.enabled;
+  });
 }
 
 export async function saveBackground(directory, enabled, fs = defaultFs) {
   if (typeof enabled !== 'boolean') throw new TypeError('Background setting must be a boolean');
   const target = path.join(directory, FILE);
-  await readExisting(target, fs);
-  await writeAtomic(directory, target, enabled, fs);
+  return serialize(target, async () => {
+    await readExisting(target, fs);
+    await writeAtomic(directory, target, enabled, fs);
+  });
 }

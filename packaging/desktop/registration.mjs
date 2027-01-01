@@ -19,14 +19,49 @@ function exact(object, keys) {
   );
 }
 
-function validPath(path) {
-  return (
-    typeof path === 'string' &&
-    path.trim() === path &&
-    !/[\x00-\x1f]/.test(path) &&
-    win32.isAbsolute(path) &&
-    /^(?:[a-z]:[\\/]|\\\\[^?.\\]+\\[^\\]+)/i.test(path)
-  );
+const RESERVED_NAME =
+  /^(?:con|prn|aux|nul|(?:com|lpt)[0-9\u00b9\u00b2\u00b3]|conin\$|conout\$|clock\$)$/i;
+const SHORT_NAME = /^(?=[^.]{1,8}(?:\.|$))[^.\s]*~\d+(?:\.[^.\s]{1,3})?$/;
+
+function validSegment(segment) {
+  if (
+    !segment ||
+    segment === '.' ||
+    segment === '..' ||
+    segment.trim() !== segment ||
+    segment.endsWith('.') ||
+    /[<>:"|?*\x00-\x1f\x7f]/.test(segment)
+  )
+    return false;
+  const stem = segment.split('.', 1)[0].trimEnd();
+  return !RESERVED_NAME.test(stem) && !SHORT_NAME.test(segment);
+}
+
+// UNC server hostnames share segment validation with path components (rejecting
+// empty, dot, reserved, 8.3-alias, and illegal-character names, plus trailing
+// spaces/dots). File fields (command, script) also disallow roots, bare UNC
+// shares, and trailing separators.
+function validPath(path, allowDirectory) {
+  if (
+    typeof path !== 'string' ||
+    path.trim() !== path ||
+    /[\x00-\x1f\x7f]/.test(path) ||
+    !win32.isAbsolute(path) ||
+    (path.includes('\\') && path.includes('/'))
+  )
+    return false;
+  const match = /^(?:[a-z]:[\\/]|\\\\([^?.\\/]+)\\)/i.exec(path);
+  if (!match) return false;
+  const server = match[1];
+  let rest = path.slice(match[0].length);
+  if (server !== undefined && (!validSegment(server) || !rest)) return false;
+  const hasTrailingSep = /[\\/]$/.test(rest);
+  if (!allowDirectory && (!rest || hasTrailingSep)) return false;
+  if (rest.length > 1 && hasTrailingSep) rest = rest.slice(0, -1);
+  if (rest === '') return server === undefined && allowDirectory;
+  const segments = rest.split(/[\\/]/);
+  if (!allowDirectory && server !== undefined && segments.length < 2) return false;
+  return segments.every(validSegment);
 }
 
 export function registrationState(config, expected) {
@@ -36,7 +71,9 @@ export function registrationState(config, expected) {
       (name) => field(expected, name),
     );
     if (
-      ![command, script, directory].every(validPath) ||
+      !validPath(command, false) ||
+      !validPath(script, false) ||
+      !validPath(directory, true) ||
       !Number.isInteger(port) ||
       port < 1024 ||
       port > 65535 ||
