@@ -15,19 +15,33 @@ Use synthetic fixtures by default. Keep real course data, tokens, user paths, lo
 
 Keep browser session access in Chrome. Preserve origin and pairing checks, provider isolation, local encryption, retrieval limits, cancellation and explicit plaintext export consent. Keep platform-independent logic shared. Describe changes that require a matching extension, companion or MCP restart.
 
-## Helium workflow when requested
+## Development and orchestration workflow
 
-Use Node 24 for orchestration. See [runner instructions](orchestration/README.md). A live run consumes quota. Keep trivial edits and reviews local unless directed otherwise.
+Keep **Codex out of the outer loop** (no Codex chats to plan, poll, or babysit routine work). Use **one short chat per task**, Node 24 from this checkout, and synthetic data only. Live `neon-relay` / remote portal supervision is **parked** — do not open relay sessions or build remote batch transport.
 
-1. Capture `node orchestration/run.mjs begin --context` as early as possible. Save the session ID. This reads the current local Codex thread for first-call token counts and prior quota samples. Use plain `begin` for CLI-only readings. Report the pre-meter gap separately. It can include initial context processing, delays and other account activity. See [meter coverage](orchestration/README.md#reading-the-meter).
-2. Prepare one small mission under ignored `.cache/`. Include a reproducible symptom, desired behavior, exclusions, precise read/write paths, synthetic tests and a line budget. Let Helium High diagnose and implement when sanitized reproduction is possible. Otherwise reproduce locally and send minimal findings. No overlapping writers. Sequence dependent missions.
-3. Use `node orchestration/run.mjs orchestrate .cache/mission.json` with the actual mission path. Prefer High, one bounded correction and no specialist for routine work. Reserve a specific read-only review question for consequential ambiguity. Include test dependencies explicitly. Never widen scope silently to unblock a failing test.
-4. Inspect the lead summary and verification result. Use the **batch** ID for `node orchestration/run.mjs review BATCH_ID`. Review the full diff, especially tests and unexpected changes. Apply only a satisfactory candidate with `node orchestration/run.mjs apply BATCH_ID DIGEST`. A blocked candidate needs diagnosis. Avoid blind retries or weakening the checks.
-5. Run local integration checks. End the outer meter with `node orchestration/run.mjs end SESSION_ID`. Report Codex and Gemini five-hour and weekly **percentage points**, window resets, missing readings and observed discrepancies. Nested readings overlap. Never sum lead, worker, repair and outer deltas. Account-wide changes cannot prove exact per-task billing.
+| Task | Default lane | Required gate |
+| --- | --- | --- |
+| Trivial / docs / mechanical | Interactive Helium directly | Relevant checks + diff glance |
+| Low-risk focused fix or feature | Interactive Helium (1 chat, 1 owner) | Affected tests + **baseline-failing regression test** |
+| 2+ independent small tasks (disjoint files) | `node orchestration/run.mjs autonomous` ([queue guide](orchestration/AUTONOMOUS.md), `reviewBudget: 0`) | Tests + baseline-fail proof + **1 combined cold Codex review** |
+| High-risk (auth, lifecycle, migrations, Windows paths, encryption, IPC, multi-file invariants) | Interactive Helium (or `solo`/`orchestrate`; XHigh if complex) | Tests + baseline-fail proof + edge-case probe + **mandatory 1 cold Codex review** |
+| Ambiguous design or stuck after 1 failed repair | Pause — human call or manual sanitized Neon brief | Human approves next bounded scope |
 
-If either provider is null, check `node orchestration/run.mjs usage` before dispatch. Both CLIs can be installed while sandbox restrictions block quota access. Retry the read-only query with approved access and use the same working environment for both endpoints. A late baseline covers only the remaining interval. Missing data is unknown. If reset timestamps differ, report the change and raw readings separately. An idle Gemini five-hour reset can move between samples.
+**Quality gates (mandatory):**
+- Keep coupled code and tests with **one** owner (do not split coupled outputs across parallel workers).
+- For every bugfix, **prove the new regression test fails against `HEAD`** before trusting a green run. On tricky logic (parsers, paths, races, state machines), add independent accept + reject probes.
+- Never weaken or skip failing tests. Allow at most **1 targeted repair** (in `solo`/`orchestrate` and `autonomous` tasks with source files, tests are frozen read-only during repair; set `repairBudget: 1` explicitly in `autonomous` queues, because omitting it falls back to `supervisor.mjs`'s ceiling of 2 across test + review feedback). Stop and diagnose on a second failure.
+- For non-trivial, batch, or high-risk work, run **one** cold, read-only Codex CLI diff review at the end (final `git diff`, test summary, specific risk question — or `reviewBudget: 1` + `reviewQuestion` in `solo`/`orchestrate`). **Fail closed:** if a high-risk change requires Codex review and Codex is unavailable (or under 5% reserve), hold the patch rather than treating a second Helium pass as equivalent.
 
-Bound tool output. Exclude bundles, logs, images and base64 from broad searches. Prefer concise summaries of long test results. When context gets expensive, update the handoff and start a fresh topic.
+**Headless runner ([runner guide](orchestration/README.md)):**
+Use only when batching 2+ disjoint tasks, needing frozen-test temp-copy isolation, or running from plain PowerShell. Worker commands consume Gemini quota; inspect offline with `status`, `autonomous-status`, or `preflight`.
+
+1. Prepare an ignored `.cache/mission.json` (or `.cache/queue.json`) with goal, exact read/write paths, tests, exclusions, `reviewBudget: 0` (unless requiring per-mission Codex review), explicit imports/`testInputs`, and line ceiling.
+2. Run `node orchestration/run.mjs preflight .cache/mission.json` offline before `solo`, or `preflight ... --lead` before `orchestrate`. Use `autonomous .cache/queue.json` to preview before `--start`. Never widen scope silently or retry blindly.
+3. Inspect with `review BATCH_ID` (or `autonomous-status RUN_ID`) and review the full diff. Apply only after approval (`apply BATCH_ID DIGEST` for `solo`/`orchestrate`), run the integration checks below, and record with `integrate BATCH_ID`. Use `recover LEAD_ID` after interruptions.
+4. Normal missions meter Gemini only (do not start Codex). Use `begin --both` / `begin --context` and `end SESSION_ID` only for explicit comparisons, and `usage` / `usage --both` for point checks. Do not optimize around noisy short-interval Gemini deltas; track accepted changes and rework. Never share raw checkpoints or course data.
+
+Neon (if consulted) uses manual sanitized briefs only (`brief` / `advice`) and never authorizes spending or changes. Keep output bounded, skip bundles/logs/images/base64 in broad searches, update `docs/HANDOFF.md` on milestone close, and start a fresh chat for the next task.
 
 ## Validate the affected path
 

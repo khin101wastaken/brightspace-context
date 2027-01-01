@@ -1,0 +1,10 @@
+{
+  "goal": "Create tests/helium-smoke.test.js as a tiny synthetic node:test test. Import test from node:test and strict assert from node:assert/strict. Assert that 6 multiplied by 7 equals 42 in one test named arithmetic. Use no other dependencies. End the file with a newline.",
+  "read": [],
+  "write": ["tests/helium-smoke.test.js"],
+  "tests": ["tests/helium-smoke.test.js"],
+  "reviewBudget": 0,
+  "repairBudget": 0,
+  "maxCalls": 1,
+  "maxAddedLines": 12
+}

@@ -19,6 +19,7 @@ Thumbs.db
 profiles/
 browser-profile/
 .cache/
+.helium/
 cache/
 data/
 downloads/

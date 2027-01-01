@@ -3,12 +3,20 @@ import { validate } from './scope.mjs';
 export function planner(m) {
   validate({ agents: [{ ...m, name: 'lead', task: m.goal }] });
   if (![0, 1].includes(m.reviewBudget)) throw Error('Specify reviewBudget 0 or 1');
+  if (
+    m.reviewQuestion !== undefined &&
+    (m.reviewBudget !== 1 ||
+      typeof m.reviewQuestion !== 'string' ||
+      !m.reviewQuestion.trim() ||
+      m.reviewQuestion.length > 600)
+  )
+    throw Error('A reviewQuestion needs reviewBudget 1 and 1-600 characters');
   const settings = policy(m);
   const task = [
     'Reuse existing utilities. Split the combined limit of ' +
       settings.limit +
       ' added lines including tests between workers in their task instructions. No extra abstractions. Request specialist only for substantive correctness or security risks.',
-    'Use lowercase simple worker names dev or tests. Keep each task under 1200 characters, never over 4000. Keep review under 300 characters. Plan concisely, no code in task. You are the engineering lead. Inspect inputs, decide design, assign 1-2 implementation workers. Write ONLY orchestration/decision.json (no markdown).',
+    'Prefer one owner for code and tests. Split only independent work. Use lowercase simple worker names dev or tests. Keep each task under 1200 characters, never over 4000. Keep review under 300 characters. Plan concisely, no code in task. You are the engineering lead. Inspect inputs, decide design, assign 1-2 implementation workers. Write ONLY orchestration/decision.json (no markdown).',
     'Schema {"agents":[{"name":"dev","task":"specific instructions and acceptance criteria","write":["path"],"read":["path"]}],"review":null}. For a justified specialist Codex review replace null with a short specific review question. Review budget ' +
       m.reviewBudget +
       '.',
@@ -53,6 +61,6 @@ export function check(m, d) {
     throw Error('Invalid review request');
   return {
     agents: d.agents.map(({ name, task, read = [], write }) => ({ name, task, read, write })),
-    review: d.review,
+    review: m.reviewQuestion ?? d.review,
   };
 }

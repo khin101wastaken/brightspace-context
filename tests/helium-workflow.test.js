@@ -23,11 +23,9 @@ for (const success of [true, false])
       const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'lead-check-'));
       t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
       const put = (name, data) => fs.writeFileSync(path.join(cwd, name), data);
-      for (const file of ['scope', 'lead', 'verify', 'run', 'policy', 'context'])
-        put(
-          file + '.mjs',
-          fs.readFileSync(new URL('../orchestration/' + file + '.mjs', import.meta.url)),
-        );
+      const modules = new URL('../orchestration/', import.meta.url);
+      for (const file of fs.readdirSync(modules).filter(name => name.endsWith('.mjs')))
+        put(file, fs.readFileSync(new URL(file, modules)));
       put(
         'usage.mjs',
         'const w={300:{remaining:50},10080:{remaining:50}};export const snapshot=async()=>({codex:w,gemini:w}),changes=()=>({});',

@@ -1,0 +1,8 @@
+{
+  "context": "A desktop migration has passed isolated lifecycle checks. Packaged migration and native display coverage remain open.",
+  "question": "Which validation should happen first and why?",
+  "choices": [
+    {"task": "upgrade-fixture", "label": "Exercise upgrade and rollback with a disposable installation."},
+    {"task": "display-check", "label": "Measure native display behavior across monitors."}
+  ]
+}

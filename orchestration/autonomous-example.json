@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "maxCalls": 6,
+  "maxSeconds": 1080,
+  "requireAdvice": false,
+  "tasks": [
+    {
+      "id": "sample-a",
+      "dependencies": [],
+      "mission": {
+        "goal": "Create tests/autonomous-sample-a.test.js using node:test and node:assert/strict. Assert that 2 + 2 equals 4 in one test named addition. End with a newline.",
+        "read": [],
+        "write": ["tests/autonomous-sample-a.test.js"],
+        "tests": ["tests/autonomous-sample-a.test.js"],
+        "reviewBudget": 0,
+        "repairBudget": 1,
+        "maxAddedLines": 20
+      }
+    },
+    {
+      "id": "sample-b",
+      "dependencies": ["sample-a"],
+      "mission": {
+        "goal": "Create tests/autonomous-sample-b.test.js using node:test and node:assert/strict. Assert that 6 * 7 equals 42 in one test named multiplication. End with a newline.",
+        "read": [],
+        "write": ["tests/autonomous-sample-b.test.js"],
+        "tests": ["tests/autonomous-sample-b.test.js"],
+        "reviewBudget": 0,
+        "repairBudget": 1,
+        "maxAddedLines": 20
+      }
+    }
+  ]
+}

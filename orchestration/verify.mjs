@@ -5,6 +5,12 @@ import { spawnSync } from 'node:child_process';
 import { put, validate, read } from './scope.mjs';
 
 export function testList(m) {
+  if (
+    !Array.isArray(m.read) ||
+    !Array.isArray(m.write) ||
+    (m.testInputs !== undefined && !Array.isArray(m.testInputs))
+  )
+    throw Error('Specify read, write and optional testInputs as arrays');
   validate({
     agents: [
       { name: 'fixture', task: m.goal, read: [...m.read, ...(m.testInputs ?? [])], write: m.write },
@@ -15,13 +21,14 @@ export function testList(m) {
     !Array.isArray(m.tests) ||
     !m.tests.length ||
     m.tests.length > 12 ||
+    new Set(m.tests).size !== m.tests.length ||
     m.tests.some((f) => !files.has(f) || !/^tests\/[\w/-]+\.test\.m?js$/.test(f))
   )
     throw Error('Specify 1-12 tests from the mission files');
   return m.tests;
 }
 
-export function verify(m, base, edits) {
+export function verify(m, base, edits, fixtures = dependencies(m)) {
   const tests = testList(m);
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'helium-tests-'));
   try {
@@ -30,7 +37,7 @@ export function verify(m, base, edits) {
       if (!data) throw Error('Missing test input ' + file);
       put(cwd, file, data);
     }
-    for (const [f, data] of dependencies(m)) put(cwd, f, data);
+    for (const [f, data] of fixtures) put(cwd, f, data);
     put(cwd, 'package.json', '{"type":"module"}');
     const env = {};
     for (const key of ['SystemRoot', 'WINDIR', 'LANG', 'TZ'])
@@ -48,17 +55,32 @@ export function verify(m, base, edits) {
       if (!/\.[cm]?js$/.test(file)) continue;
       const r = run(['--check', file]);
       if (r.status !== 0)
-        return { passed: false, output: r.stderr || 'Syntax check failed ' + file };
+        return {
+          passed: false,
+          output: r.stderr || 'Syntax check failed ' + file,
+          error: r.error?.code,
+        };
     }
     // Node 22 requires the experimental spelling, also supported on Node 24.
-    const r = run(['--test', '--experimental-test-isolation=none', '--test-reporter=tap', ...tests]);
+    const r = run([
+      '--test',
+      '--experimental-test-isolation=none',
+      '--test-reporter=tap',
+      ...tests,
+    ]);
     const output = (r.stdout ?? '') + (r.stderr ?? '');
     const passed =
       r.status === 0 &&
       /^# pass [1-9]\d*$/m.test(output) &&
       /^# fail 0$/m.test(output) &&
       !/^# (skipped|todo) [1-9]/m.test(output);
-    return { passed, tests, output: output.slice(-16000), error: r.error?.code };
+    return {
+      passed,
+      tests,
+      passCount: Number(output.match(/^# pass (\d+)$/m)?.[1] ?? 0),
+      output: output.slice(-16000),
+      error: r.error?.code,
+    };
   } finally {
     fs.rmSync(cwd, { recursive: true, force: true });
   }

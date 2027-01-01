@@ -13,5 +13,5 @@
     "tests/file-downloads.test.js",
     "tests/download-banner.test.js"
   ],
-  "reviewBudget": 1
+  "reviewBudget": 0
 }

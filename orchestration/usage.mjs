@@ -79,9 +79,11 @@ function valid(w) {
     Number.isFinite(w.reset) && w.reset > 0;
 }
 
-export async function snapshot(readers = { codex: readCodex, gemini: readGemini }) {
+export async function snapshot(readers = { codex: readCodex, gemini: readGemini }, mode = 'both') {
+  if (!['both', 'gemini', 'codex'].includes(mode)) throw Error('Invalid meter mode');
   const errors = {};
   async function read(provider) {
+    if (mode !== 'both' && mode !== provider) return null;
     try {
       const windows = await readers[provider]();
       const result = {};
@@ -97,6 +99,7 @@ export async function snapshot(readers = { codex: readCodex, gemini: readGemini 
   }
   const [codex, gemini] = await Promise.all([read('codex'), read('gemini')]);
   const result = { at: new Date().toISOString(), codex, gemini };
+  if (mode !== 'both') result.disabled = [mode === 'gemini' ? 'codex' : 'gemini'];
   if (Object.keys(errors).length) {
     result.errors = errors;
     if (process.env.CODEX_SANDBOX_NETWORK_DISABLED === '1' || process.env.CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY)
@@ -113,7 +116,9 @@ export function changes(before, after) {
       const a = before[source]?.[minutes],
         b = after[source]?.[minutes];
       let value = 'unavailable';
-      if (Number.isFinite(a?.reset) && Number.isFinite(b?.reset) && a.reset !== b.reset) {
+      if (before.disabled?.includes(source) || after.disabled?.includes(source)) {
+        value = 'disabled';
+      } else if (Number.isFinite(a?.reset) && Number.isFinite(b?.reset) && a.reset !== b.reset) {
         const idle = source === 'gemini' && minutes === 300 &&
           idleReset({ ...a, at: before.at }, { ...b, at: after.at });
         value = idle ? 0 : 'window changed';

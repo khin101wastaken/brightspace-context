@@ -38,8 +38,9 @@ for (const mode of ['fix', 'still-broken', 'scope', 'disabled', 'over-budget', '
       fs.mkdirSync(path.dirname(p), { recursive: true });
       fs.writeFileSync(p, s);
     };
-    for (const f of ['scope', 'lead', 'policy', 'verify', 'run', 'context'])
-      put(f + '.mjs', fs.readFileSync(new URL('../orchestration/' + f + '.mjs', import.meta.url)));
+    const modules = new URL('../orchestration/', import.meta.url);
+    for (const f of fs.readdirSync(modules).filter(name => name.endsWith('.mjs')))
+      put(f, fs.readFileSync(new URL(f, modules)));
     put(
       'usage.mjs',
       'const w={300:{remaining:50},10080:{remaining:50}};export const snapshot=async()=>({codex:w,gemini:w}),changes=()=>({});',
