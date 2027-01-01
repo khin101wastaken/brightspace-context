@@ -33,6 +33,15 @@ Keep **Codex out of the outer loop** (no Codex chats to plan, poll, or babysit r
 - Never weaken or skip failing tests. Allow at most **1 targeted repair** (in `solo`/`orchestrate` and `autonomous` tasks with source files, tests are frozen read-only during repair; set `repairBudget: 1` explicitly in `autonomous` queues, because omitting it falls back to `supervisor.mjs`'s ceiling of 2 across test + review feedback). Stop and diagnose on a second failure.
 - For non-trivial, batch, or high-risk work, run **one** cold, read-only Codex CLI diff review at the end (final `git diff`, test summary, specific risk question — or `reviewBudget: 1` + `reviewQuestion` in `solo`/`orchestrate`). **Fail closed:** if a high-risk change requires Codex review and Codex is unavailable (or under 5% reserve), hold the patch rather than treating a second Helium pass as equivalent.
 
+### Mission scope and review budget
+
+Helium supervises, delegates disjoint work and owns integration. Before dispatch, record the outcome, supported versions, files, non-goals, risk, acceptance tests and budgets. Prefer one authoritative owner for each setting. Give temporary compatibility paths a retirement condition. Defer unrelated improvements and ask before expanding supported behavior.
+
+- **One shared cap per objective.** Zero Codex calls for routine low-risk work. One final review for non-trivial or high-risk work, or one combined review per independent batch. Count direct CLI, runner, script and delegated launches together. Renaming a task, opening a chat, resuming or changing the patch never replenishes the allowance.
+- **Reserve before launch.** The supervisor records the objective, review owner, route, patch digest and remaining calls in a single local record. Count uncertain launches as spent. Record model, effort, outcome, token count and quota before and after where available. If prior usage is unclear, reconcile before dispatch. Runner limits alone cannot enforce this across direct CLI calls.
+- **HOLD stops automatic review.** Reproduce and classify each finding. Fix, show already resolved, defer with reasons, reject with evidence or escalate. Block on unresolved security, privacy, data loss or broken core workflows. Assess recoverable issues by likelihood and impact. Backlog speculative unsupported combinations unless they threaten a protected invariant.
+- **Stop after one repair.** Verify fixes locally against unchanged regressions. Stop for a human decision on a second failure, scope growth or unresolved material risk. Only explicit user authorization permits one additional targeted review of a named unresolved defect. Never repeat a full review to obtain APPROVE. Record the actual verdict and subsequent evidence separately.
+
 **Headless runner ([runner guide](orchestration/README.md)):**
 Use only when batching 2+ disjoint tasks, needing frozen-test temp-copy isolation, or running from plain PowerShell. Worker commands consume Gemini quota; inspect offline with `status`, `autonomous-status`, or `preflight`.
 
