@@ -4,7 +4,7 @@ import {createDemoLms} from './demo-lms.js';
 import {randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import {openCache,validateMetadata,cacheId,MAX_FILE_BYTES} from './cache.js';
 import {openVault} from './vault.js';
-import {openExports} from './exports.js';
+import {openExports,EXPORT_TTL_MS} from './exports.js';
 import {openCatalog,MAX_CATALOG_BYTES} from './catalog.js';
 import {openRequests} from './requests.js';
 import {createWorkerChannel} from './worker-channel.js';
@@ -26,7 +26,44 @@ export async function createCompanion({directory,port=47653,budgetBytes,pairingC
   const emit=safeLogger(log);
   let cache,catalog,requests,demo;
   const demoLms=createDemoLms();
-  let client=null,settings={allowTemporaryExports:false},exports,primaryExports,analytics=null;
+  let client=null,settings={allowTemporaryExports:false},settingsQueue=Promise.resolve(),exports,primaryExports,analytics=null;
+  const setExportsEnabled=enabled=>{
+    if(typeof enabled!=='boolean') return Promise.reject(new Error('Invalid export setting.'));
+    const task=settingsQueue.then(async()=>{
+      const prev=settings.allowTemporaryExports;
+      const next={allowTemporaryExports:enabled};
+      if(enabled) {
+        try {
+          await primaryExports.setEnabled(true);
+          await demo.exports.setEnabled(true);
+          await vault.writeJson('settings.json',next);
+          settings=next;
+          return next;
+        } catch(error) {
+          const rollback=await Promise.allSettled([primaryExports.setEnabled(prev),demo.exports.setEnabled(prev)]);
+          if(rollback.some(result=>result.status==='rejected')) {
+            await Promise.allSettled([primaryExports.setEnabled(false),demo.exports.setEnabled(false)]);
+            settings={allowTemporaryExports:false};
+            throw new Error('Could not enable or restore temporary export state.');
+          }
+          throw error;
+        }
+      }
+      // Disable and clear plaintext exports first so a persistence error can never
+      // leave exports active or existing plaintext files behind in this session.
+      const [primaryResult,demoResult]=await Promise.allSettled([primaryExports.setEnabled(false),demo.exports.setEnabled(false)]);
+      settings=next;
+      let writeError=null;
+      try {await vault.writeJson('settings.json',next);} catch(error) {writeError=error;}
+      if(writeError) throw new Error('Temporary exports were stopped for this session, but the setting could not be saved.');
+      if(primaryResult.status==='rejected' || demoResult.status==='rejected') {
+        throw new Error('Temporary exports were disabled, but existing copies could not be fully cleared.');
+      }
+      return next;
+    });
+    settingsQueue=task.catch(()=>{});
+    return task;
+  };
   const session=()=>({token:client.token,credential:vault.credential(client.origin,client.token),storageKey:vault.browserKey(client.origin),storageVersion:1});
   const tickets=new Map();let failedPairings=0,windowStart=Date.now();
   const documentLinks=createDocumentLinks();
@@ -41,7 +78,7 @@ export async function createCompanion({directory,port=47653,budgetBytes,pairingC
     automaticRetrieval,
     changeRetrieval:enabled=>automaticRetrieval()===undefined?null:workerChannel.changeRetrieval(enabled),
     getScope:provider=>provider==='demo'?demo:{cache,requests},connected:provider=>workerChannel.connected(provider),browserPaired,
-    revoke:documentLinks.revoke,getAnalytics:()=>analytics,port:()=>server.address().port});
+    revoke:documentLinks.revoke,getAnalytics:()=>analytics,getExportsEnabled:()=>settings.allowTemporaryExports,setExportsEnabled,exportTtlMs:EXPORT_TTL_MS,port:()=>server.address().port});
   const send=(res,status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
   const server=http.createServer(async(req,res)=>{
     const started=Date.now();let route='unknown';
@@ -160,9 +197,8 @@ export async function createCompanion({directory,port=47653,budgetBytes,pairingC
       }
       if(req.method==='POST' && url.pathname==='/v1/settings') {
         const value=JSON.parse((await body(req,1024)).toString());
-        if(Object.keys(value).length!==1 || typeof value.allowTemporaryExports!=='boolean')throw new Error('Invalid export setting.');
-        await vault.writeJson('settings.json',value);settings=value;await primaryExports.setEnabled(settings.allowTemporaryExports);await demo.exports.setEnabled(settings.allowTemporaryExports);
-        return send(res,200,settings);
+        if(!value || typeof value!=='object' || Array.isArray(value) || Object.keys(value).length!==1 || typeof value.allowTemporaryExports!=='boolean')throw new Error('Invalid export setting.');
+        return send(res,200,await setExportsEnabled(value.allowTemporaryExports));
       }
       if(req.method==='POST' && url.pathname==='/v1/cache/exports') {
         if(!settings.allowTemporaryExports)return send(res,409,{error:'Temporary file exports are disabled. Use the MCP resource bytes, or explicitly enable temporary file exports in extension Settings for clients that require a local path.',code:'EXPORTS_DISABLED'});

@@ -9,7 +9,14 @@ import { registrationState } from './registration.mjs';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { createCompanion } from '../../companion/server.js';
-import { readStatus, changeRetrieval } from './status.mjs';
+import {
+  readStatus,
+  changeRetrieval,
+  readControls,
+  changeAnalytics,
+  changeExports,
+  requestUpdateCheck,
+} from './status.mjs';
 import { projectCatalog } from './catalog-view.mjs';
 import { endpoint, receive, root } from './discovery.mjs';
 
@@ -158,15 +165,50 @@ async function serve(slot) {
         }
       });
     } else {
-      // Only the owning launcher can control retrieval. Discovery stays health-only.
+      // Only the owning launcher can control retrieval, privacy, exports, or updates.
+      // Discovery stays health-only.
       process.on('message', async (message) => {
-        if (closing || !['retrieval-state', 'retrieval-change'].includes(message?.action)) return;
-        const { id } = message;
+        if (closing || !message || typeof message !== 'object') return;
+        const { action, id } = message;
         if (!Number.isSafeInteger(id) || id < 1) return;
-        const enabled = message.action === 'retrieval-change'
-          ? await changeRetrieval(port, token, message.enabled)
-          : (await readStatus(port, token)).automaticRetrieval ?? null;
-        if (!closing && process.connected) process.send({ id, enabled });
+        if (action === 'retrieval-state' || action === 'retrieval-change') {
+          const enabled = action === 'retrieval-change'
+            ? await changeRetrieval(port, token, message.enabled)
+            : (await readStatus(port, token)).automaticRetrieval ?? null;
+          if (!closing && process.connected) process.send({ id, enabled });
+          return;
+        }
+        if (action === 'controls-read') {
+          const value = await readControls(port, token);
+          if (!closing && process.connected) {
+            process.send({ channel: 'controls', id, value: value.error ? null : value });
+          }
+          return;
+        }
+        if (action === 'analytics-change') {
+          const analytics = await changeAnalytics(port, token, message.enabled);
+          if (!closing && process.connected) {
+            process.send({ channel: 'controls', id, value: analytics ? { analytics } : null });
+          }
+          return;
+        }
+        if (action === 'exports-change') {
+          const allowTemporaryExports = await changeExports(port, token, message.enabled);
+          if (!closing && process.connected) {
+            process.send({
+              channel: 'controls',
+              id,
+              value: typeof allowTemporaryExports === 'boolean' ? { allowTemporaryExports } : null,
+            });
+          }
+          return;
+        }
+        if (action === 'check-update') {
+          const value = await requestUpdateCheck(port, token);
+          if (!closing && process.connected) {
+            process.send({ channel: 'controls', id, value });
+          }
+        }
       });
     }
     if (process.connected) process.send(demo ? { port, code: app.pairingCode } : 'ready');

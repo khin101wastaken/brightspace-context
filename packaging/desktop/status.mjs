@@ -1,6 +1,18 @@
 const MAX_BODY_BYTES = 262144;
 const TOKEN_RE = /^[0-9a-f]{64}$/;
 const VERSION_RE = /^\d{1,5}(?:\.\d{1,5}){2,3}$/;
+const UPDATE_VERSION_RE = /^\d{1,9}(?:\.\d{1,9}){2,3}$/;
+const UPDATE_STATUSES = new Set([
+  'up_to_date',
+  'update_available',
+  'ahead',
+  'unsupported',
+  'timeout',
+  'malformed',
+  'oversized',
+  'error',
+]);
+const CONTROL_CHAR_RE = /\p{Cc}/gu;
 const CONTENT_TYPE_RE = /^\s*application\/json(?:\s*;\s*charset=(?:"utf-8"|utf-8))?\s*$/i;
 const CONTENT_LENGTH_RE = /^\d+$/;
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
@@ -83,14 +95,31 @@ async function readBoundedBody(response) {
   return { bytes };
 }
 
-function parseStatus(bytes, requested) {
+function parseJsonObject(bytes) {
   let data;
   try {
     data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch {
-    return { error: 'invalid' };
+    return null;
   }
-  if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+  return data !== null && typeof data === 'object' && !Array.isArray(data) ? data : null;
+}
+
+function parseAnalytics(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  if (!hasOwn(value, 'configured') || !hasOwn(value, 'enabled')) return null;
+  if (typeof value.configured !== 'boolean' || typeof value.enabled !== 'boolean') return null;
+  return { configured: value.configured, enabled: value.enabled };
+}
+
+function cleanMessage(value) {
+  if (typeof value !== 'string') return '';
+  return value.replace(CONTROL_CHAR_RE, ' ').trim().slice(0, 300);
+}
+
+function parseStatus(bytes, requested) {
+  const data = parseJsonObject(bytes);
+  if (!data) {
     return { error: 'invalid' };
   }
   if (requested !== undefined) {
@@ -124,27 +153,125 @@ export async function changeRetrieval(port, token, enabled, fetcher = globalThis
   return result.enabled ?? null;
 }
 
+export async function readControls(port, token, fetcher = globalThis.fetch, provider = 'nyu') {
+  const raw = await rawManagementRequest(port, token, fetcher, {
+    method: 'GET',
+    path: `/manage/api/status?library=${provider}`,
+    timeoutMs: 2500,
+    validProvider: provider === 'demo' || provider === 'nyu',
+  });
+  if (raw.error) return raw;
+  const data = parseJsonObject(raw.bytes);
+  if (!data) return { error: 'invalid' };
+  const analytics = hasOwn(data, 'analytics') ? parseAnalytics(data.analytics) : null;
+  const allowTemporaryExports =
+    hasOwn(data, 'allowTemporaryExports') && typeof data.allowTemporaryExports === 'boolean'
+      ? data.allowTemporaryExports
+      : null;
+  return { analytics, allowTemporaryExports };
+}
+
+export async function changeAnalytics(port, token, enabled, fetcher = globalThis.fetch) {
+  if (typeof enabled !== 'boolean') return null;
+  const raw = await rawManagementRequest(port, token, fetcher, {
+    method: 'POST',
+    path: '/manage/api/analytics',
+    body: { enabled },
+    timeoutMs: 4200,
+  });
+  if (raw.error) return null;
+  const data = parseJsonObject(raw.bytes);
+  const analytics = data && hasOwn(data, 'analytics') ? parseAnalytics(data.analytics) : null;
+  return analytics && analytics.enabled === enabled ? analytics : null;
+}
+
+export async function changeExports(port, token, enabled, fetcher = globalThis.fetch) {
+  if (typeof enabled !== 'boolean') return null;
+  const raw = await rawManagementRequest(port, token, fetcher, {
+    method: 'POST',
+    path: '/manage/api/exports',
+    body: { allowTemporaryExports: enabled },
+    timeoutMs: 4200,
+  });
+  if (raw.error) return null;
+  const data = parseJsonObject(raw.bytes);
+  if (!data || !hasOwn(data, 'allowTemporaryExports') || data.allowTemporaryExports !== enabled) {
+    return null;
+  }
+  return enabled;
+}
+
+export async function requestUpdateCheck(port, token, fetcher = globalThis.fetch) {
+  const raw = await rawManagementRequest(port, token, fetcher, {
+    method: 'POST',
+    path: '/manage/api/check-update',
+    timeoutMs: 9000,
+  });
+  if (raw.error) return null;
+  const data = parseJsonObject(raw.bytes);
+  if (!data || !UPDATE_STATUSES.has(data.status) || typeof data.updateAvailable !== 'boolean') {
+    return null;
+  }
+  const currentVersion =
+    data.currentVersion === null || (typeof data.currentVersion === 'string' && UPDATE_VERSION_RE.test(data.currentVersion))
+      ? data.currentVersion
+      : null;
+  const latestVersion =
+    data.latestVersion === null || (typeof data.latestVersion === 'string' && UPDATE_VERSION_RE.test(data.latestVersion))
+      ? data.latestVersion
+      : null;
+  if (data.updateAvailable && (data.status !== 'update_available' || latestVersion === null)) {
+    return null;
+  }
+  if (!data.updateAvailable && data.status === 'update_available') {
+    return null;
+  }
+  return {
+    status: data.status,
+    currentVersion,
+    latestVersion,
+    updateAvailable: data.updateAvailable,
+    message: cleanMessage(data.message),
+  };
+}
+
 async function managementRequest(port, token, fetcher, provider, enabled) {
-  if (provider !== 'demo' && provider !== 'nyu') return { error: 'invalid' };
+  const writing = enabled !== undefined;
+  const raw = await rawManagementRequest(port, token, fetcher, {
+    method: writing ? 'POST' : 'GET',
+    path: writing ? '/manage/api/retrieval' : `/manage/api/status?library=${provider}`,
+    body: writing ? { enabled } : undefined,
+    timeoutMs: writing ? 4200 : 2500,
+    validProvider: provider === 'demo' || provider === 'nyu',
+  });
+  return raw.error ? raw : parseStatus(raw.bytes, enabled);
+}
+
+async function rawManagementRequest(
+  port,
+  token,
+  fetcher,
+  { method, path, body, timeoutMs, validProvider = true },
+) {
+  if (!validProvider) return { error: 'invalid' };
   if (!Number.isInteger(port) || port < 1024 || port > 65535 || port === 47653) {
     return { error: 'invalid' };
   }
   if (typeof token !== 'string' || !TOKEN_RE.test(token)) return { error: 'invalid' };
 
   const origin = `http://127.0.0.1:${port}`;
-  const writing = enabled !== undefined;
-  const path = writing ? '/manage/api/retrieval' : `/manage/api/status?library=${provider}`;
+  const hasBody = body !== undefined;
   const headers = { Origin: origin, Authorization: `Bearer ${token}` };
-  if (writing) headers['Content-Type'] = 'application/json';
+  if (hasBody) headers['Content-Type'] = 'application/json';
   let response;
   try {
     response = await fetcher(origin + path, {
-      method: writing ? 'POST' : 'GET',
-      ...(writing ? { body: JSON.stringify({ enabled }) } : {}),
+      method,
+      ...(hasBody ? { body: JSON.stringify(body) } : {}),
       redirect: 'error',
       credentials: 'omit',
       headers,
-      signal: AbortSignal.timeout(writing ? 4200 : 2500),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response || typeof response !== 'object') return { error: 'unavailable' };
     if (response.status === 401 || response.status === 403) {
@@ -169,8 +296,7 @@ async function managementRequest(port, token, fetcher, provider, enabled) {
     return { error: 'unavailable' };
   }
   try {
-    const result = await readBoundedBody(response);
-    return result.error ? result : parseStatus(result.bytes, enabled);
+    return await readBoundedBody(response);
   } catch {
     return { error: 'unavailable' };
   }

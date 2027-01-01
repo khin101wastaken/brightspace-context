@@ -1,3 +1,6 @@
+use crate::production::{
+    self, AppMode, ControlsState, UpdateCheckResult,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     io::{self, BufRead, Read, Write},
@@ -5,37 +8,90 @@ use std::{
     time::Duration,
 };
 
+#[cfg(windows)]
+use crate::production::win32::CompanionOwner;
+
 // Only an explicitly launched, bundled debug preview can use the inherited pipes.
+// In production mode the Rust owner spawns and talks to the companion directly.
 // No filesystem path, credential, port or URL is accepted from the WebView.
 type Channel = Arc<Mutex<Option<mpsc::Receiver<String>>>>;
-pub struct Bridge(Option<Channel>);
+pub struct Bridge {
+    mode: AppMode,
+    channel: Option<Channel>,
+    #[cfg(windows)]
+    owner: Option<Arc<CompanionOwner>>,
+}
 
 impl Bridge {
+    pub fn mode(&self) -> AppMode {
+        self.mode
+    }
+
     pub fn background(&self, change: Option<bool>) -> Result<bool, &'static str> {
-        let channel = self.0.as_ref().ok_or("unavailable")?;
-        let command: &[u8] = match change {
-            None => b"background\n",
-            Some(true) => b"background-on\n",
-            Some(false) => b"background-off\n",
-        };
-        let reply = request(channel, command)?;
-        match (change, reply.trim_end_matches(['\r', '\n'])) {
-            (None, "on") => Ok(true),
-            (None, "off") => Ok(false),
-            (Some(enabled), "saved") => Ok(enabled),
+        match self.mode {
+            AppMode::Isolated => {
+                let channel = self.channel.as_ref().ok_or("unavailable")?;
+                let command: &[u8] = match change {
+                    None => b"background\n",
+                    Some(true) => b"background-on\n",
+                    Some(false) => b"background-off\n",
+                };
+                let reply = request(channel, command)?;
+                match (change, reply.trim_end_matches(['\r', '\n'])) {
+                    (None, "on") => Ok(true),
+                    (None, "off") => Ok(false),
+                    (Some(enabled), "saved") => Ok(enabled),
+                    _ => Err("unavailable"),
+                }
+            }
+            #[cfg(windows)]
+            AppMode::Production => {
+                let owner = self.owner.as_ref().ok_or("unavailable")?;
+                match change {
+                    None => production::load_background_file(&owner.prefs_dir).map_err(|_| "unavailable"),
+                    Some(enabled) => {
+                        production::save_background_file(&owner.prefs_dir, enabled).map_err(|_| "unavailable")?;
+                        Ok(enabled)
+                    }
+                }
+            }
             _ => Err("unavailable"),
         }
     }
 
-    pub fn isolated(&self) -> bool {
-        self.0.is_some()
+    pub fn production(&self) -> bool {
+        self.mode == AppMode::Production
     }
 
-    pub fn new() -> Self {
-        if !cfg!(all(debug_assertions, feature = "custom-protocol"))
-            || !std::env::args_os().any(|arg| arg == "--isolated-status")
-        {
-            return Self(None);
+    pub fn shutdown(&self) {
+        #[cfg(windows)]
+        if let Some(owner) = &self.owner {
+            owner.shutdown();
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn new_production(owner: Arc<CompanionOwner>) -> Self {
+        Self {
+            mode: AppMode::Production,
+            channel: None,
+            owner: Some(owner),
+        }
+    }
+
+    pub fn new_non_production() -> Self {
+        let isolated = cfg!(all(
+            debug_assertions,
+            brightspace_debug_profile,
+            feature = "custom-protocol"
+        )) && std::env::args_os().any(|arg| arg == "--isolated-status");
+        if !isolated {
+            return Self {
+                mode: AppMode::Fixture,
+                channel: None,
+                #[cfg(windows)]
+                owner: None,
+            };
         }
         let (send, receive) = mpsc::sync_channel(1);
         std::thread::spawn(move || {
@@ -50,7 +106,12 @@ impl Bridge {
                 }
             }
         });
-        Self(Some(Arc::new(Mutex::new(Some(receive)))))
+        Self {
+            mode: AppMode::Isolated,
+            channel: Some(Arc::new(Mutex::new(Some(receive)))),
+            #[cfg(windows)]
+            owner: None,
+        }
     }
 }
 
@@ -94,15 +155,39 @@ fn parse(line: &str) -> Result<Status, &'static str> {
 }
 
 #[tauri::command]
+pub fn app_mode(bridge: tauri::State<'_, Bridge>) -> &'static str {
+    bridge.mode().as_str()
+}
+
+#[tauri::command]
 pub async fn companion_status(bridge: tauri::State<'_, Bridge>) -> Result<Option<Status>, &'static str> {
-    let Some(input) = &bridge.0 else {
-        return Ok(None);
-    };
-    let input = Arc::clone(input);
-    tauri::async_runtime::spawn_blocking(move || parse(&request(&input, b"status\n")?))
-        .await
-        .map_err(|_| "unavailable")?
-        .map(Some)
+    match bridge.mode() {
+        AppMode::Fixture => Ok(None),
+        AppMode::Isolated => {
+            let input = Arc::clone(bridge.channel.as_ref().ok_or("unavailable")?);
+            tauri::async_runtime::spawn_blocking(move || parse(&request(&input, b"status\n")?))
+                .await
+                .map_err(|_| "unavailable")?
+                .map(Some)
+        }
+        #[cfg(windows)]
+        AppMode::Production => {
+            let owner = Arc::clone(bridge.owner.as_ref().ok_or("unavailable")?);
+            tauri::async_runtime::spawn_blocking(move || {
+                let (version, connection_state) = owner.health()?;
+                Ok(Some(Status {
+                    version,
+                    connection_state,
+                    ownership: "owned".into(),
+                    session: "unknown".into(),
+                }))
+            })
+            .await
+            .map_err(|_| "unavailable")?
+        }
+        #[cfg(not(windows))]
+        AppMode::Production => Err("unavailable"),
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -148,7 +233,7 @@ struct Entry {
 
 #[tauri::command]
 pub async fn demo_registration(bridge: tauri::State<'_, Bridge>, register: bool) -> Result<&'static str, &'static str> {
-    let input = Arc::clone(bridge.0.as_ref().ok_or("unavailable")?);
+    let input = Arc::clone(bridge.channel.as_ref().ok_or("unavailable")?);
     tauri::async_runtime::spawn_blocking(move || {
         let line = request(&input, if register { b"register\n" } else { b"codex\n" })?;
         match line.trim_end_matches(['\r', '\n']) {
@@ -162,16 +247,165 @@ pub async fn demo_registration(bridge: tauri::State<'_, Bridge>, register: bool)
 
 #[tauri::command]
 pub async fn retrieval_state(bridge: tauri::State<'_, Bridge>, paused: Option<bool>) -> Result<Option<bool>, &'static str> {
-    let input = Arc::clone(bridge.0.as_ref().ok_or("unavailable")?);
-    tauri::async_runtime::spawn_blocking(move || {
-        let command: &[u8] = match paused {
-            None => b"retrieval-state\n",
-            Some(true) => b"retrieval-pause\n",
-            Some(false) => b"retrieval-resume\n",
-        };
-        let line = request(&input, command)?;
-        parse_retrieval_state(&line, paused)
-    }).await.map_err(|_| "unavailable")?
+    match bridge.mode() {
+        AppMode::Isolated => {
+            let input = Arc::clone(bridge.channel.as_ref().ok_or("unavailable")?);
+            tauri::async_runtime::spawn_blocking(move || {
+                let command: &[u8] = match paused {
+                    None => b"retrieval-state\n",
+                    Some(true) => b"retrieval-pause\n",
+                    Some(false) => b"retrieval-resume\n",
+                };
+                let line = request(&input, command)?;
+                parse_retrieval_state(&line, paused)
+            }).await.map_err(|_| "unavailable")?
+        }
+        #[cfg(windows)]
+        AppMode::Production => {
+            let owner = Arc::clone(bridge.owner.as_ref().ok_or("unavailable")?);
+            tauri::async_runtime::spawn_blocking(move || owner.retrieval(paused))
+                .await
+                .map_err(|_| "unavailable")?
+        }
+        _ => Err("unavailable"),
+    }
+}
+
+#[tauri::command]
+pub async fn controls_state(bridge: tauri::State<'_, Bridge>) -> Result<ControlsState, &'static str> {
+    match bridge.mode() {
+        AppMode::Isolated => {
+            let input = Arc::clone(bridge.channel.as_ref().ok_or("unavailable")?);
+            tauri::async_runtime::spawn_blocking(move || {
+                let line = request(&input, b"controls\n")?;
+                serde_json::from_str::<ControlsState>(&line).map_err(|_| "unavailable")
+            })
+            .await
+            .map_err(|_| "unavailable")?
+        }
+        #[cfg(windows)]
+        AppMode::Production => {
+            let owner = Arc::clone(bridge.owner.as_ref().ok_or("unavailable")?);
+            tauri::async_runtime::spawn_blocking(move || owner.controls())
+                .await
+                .map_err(|_| "unavailable")?
+        }
+        _ => Err("unavailable"),
+    }
+}
+
+#[tauri::command]
+pub async fn set_analytics(bridge: tauri::State<'_, Bridge>, enabled: bool) -> Result<ControlsState, &'static str> {
+    match bridge.mode() {
+        AppMode::Isolated => {
+            let input = Arc::clone(bridge.channel.as_ref().ok_or("unavailable")?);
+            let cmd: &[u8] = if enabled { b"analytics-on\n" } else { b"analytics-off\n" };
+            tauri::async_runtime::spawn_blocking(move || {
+                let line = request(&input, cmd)?;
+                let parsed = serde_json::from_str::<ControlsState>(&line).map_err(|_| "unavailable")?;
+                if parsed.analytics.as_ref().is_some_and(|a| a.enabled == enabled) {
+                    Ok(parsed)
+                } else {
+                    Err("unavailable")
+                }
+            })
+            .await
+            .map_err(|_| "unavailable")?
+        }
+        #[cfg(windows)]
+        AppMode::Production => {
+            let owner = Arc::clone(bridge.owner.as_ref().ok_or("unavailable")?);
+            tauri::async_runtime::spawn_blocking(move || owner.set_analytics(enabled))
+                .await
+                .map_err(|_| "unavailable")?
+        }
+        _ => Err("unavailable"),
+    }
+}
+
+#[tauri::command]
+pub async fn set_exports(bridge: tauri::State<'_, Bridge>, enabled: bool) -> Result<ControlsState, &'static str> {
+    match bridge.mode() {
+        AppMode::Isolated => {
+            let input = Arc::clone(bridge.channel.as_ref().ok_or("unavailable")?);
+            let cmd: &[u8] = if enabled { b"exports-on\n" } else { b"exports-off\n" };
+            tauri::async_runtime::spawn_blocking(move || {
+                let line = request(&input, cmd)?;
+                let parsed = serde_json::from_str::<ControlsState>(&line).map_err(|_| "unavailable")?;
+                if parsed.allow_temporary_exports == Some(enabled) {
+                    Ok(parsed)
+                } else {
+                    Err("unavailable")
+                }
+            })
+            .await
+            .map_err(|_| "unavailable")?
+        }
+        #[cfg(windows)]
+        AppMode::Production => {
+            let owner = Arc::clone(bridge.owner.as_ref().ok_or("unavailable")?);
+            tauri::async_runtime::spawn_blocking(move || owner.set_exports(enabled))
+                .await
+                .map_err(|_| "unavailable")?
+        }
+        _ => Err("unavailable"),
+    }
+}
+
+#[tauri::command]
+pub async fn check_update(bridge: tauri::State<'_, Bridge>) -> Result<UpdateCheckResult, &'static str> {
+    match bridge.mode() {
+        AppMode::Isolated => {
+            let input = Arc::clone(bridge.channel.as_ref().ok_or("unavailable")?);
+            tauri::async_runtime::spawn_blocking(move || {
+                let line = request_with_timeout(&input, b"check-update\n", Duration::from_secs(11))?;
+                serde_json::from_str::<UpdateCheckResult>(&line).map_err(|_| "unavailable")
+            })
+            .await
+            .map_err(|_| "unavailable")?
+        }
+        #[cfg(windows)]
+        AppMode::Production => {
+            let owner = Arc::clone(bridge.owner.as_ref().ok_or("unavailable")?);
+            tauri::async_runtime::spawn_blocking(move || owner.check_update())
+                .await
+                .map_err(|_| "unavailable")?
+        }
+        _ => Err("unavailable"),
+    }
+}
+
+#[tauri::command]
+pub fn startup_state(bridge: tauri::State<'_, Bridge>) -> Result<bool, &'static str> {
+    if !bridge.production() {
+        return Err("unavailable");
+    }
+    #[cfg(windows)]
+    return production::win32::startup_enabled();
+    #[cfg(not(windows))]
+    Err("unavailable")
+}
+
+#[tauri::command]
+pub fn set_startup(bridge: tauri::State<'_, Bridge>, enabled: bool) -> Result<(), &'static str> {
+    if !bridge.production() {
+        return Err("unavailable");
+    }
+    #[cfg(windows)]
+    return production::win32::set_startup_enabled(enabled);
+    #[cfg(not(windows))]
+    Err("unavailable")
+}
+
+#[tauri::command]
+pub fn open_setup_guide(bridge: tauri::State<'_, Bridge>) -> Result<(), &'static str> {
+    if bridge.mode() == AppMode::Fixture {
+        return Err("unavailable");
+    }
+    #[cfg(windows)]
+    return production::win32::open_setup_guide_in_browser();
+    #[cfg(not(windows))]
+    Err("unavailable")
 }
 
 fn parse_retrieval_state(line: &str, requested: Option<bool>) -> Result<Option<bool>, &'static str> {
@@ -183,7 +417,7 @@ fn parse_retrieval_state(line: &str, requested: Option<bool>) -> Result<Option<b
 
 #[tauri::command]
 pub async fn demo_retrieval(bridge: tauri::State<'_, Bridge>, paused: Option<bool>) -> Result<bool, &'static str> {
-    let input = Arc::clone(bridge.0.as_ref().ok_or("unavailable")?);
+    let input = Arc::clone(bridge.channel.as_ref().ok_or("unavailable")?);
     tauri::async_runtime::spawn_blocking(move || {
         let command: &[u8] = match paused {
             None => b"retrieval\n",
@@ -205,7 +439,7 @@ fn parse_retrieval(line: &str, requested: Option<bool>) -> Result<bool, &'static
 
 #[tauri::command]
 pub async fn demo_catalog(bridge: tauri::State<'_, Bridge>, sync: bool) -> Result<Catalog, &'static str> {
-    let input = Arc::clone(bridge.0.as_ref().ok_or("unavailable")?);
+    let input = Arc::clone(bridge.channel.as_ref().ok_or("unavailable")?);
     tauri::async_runtime::spawn_blocking(move || {
         let line = request(&input, if sync { b"sync\n" } else { b"catalog\n" })?;
         serde_json::from_str(&line).map_err(|_| "invalid")
@@ -213,6 +447,10 @@ pub async fn demo_catalog(bridge: tauri::State<'_, Bridge>, sync: bool) -> Resul
 }
 
 fn request(input: &Channel, command: &[u8]) -> Result<String, &'static str> {
+    request_with_timeout(input, command, Duration::from_secs(6))
+}
+
+fn request_with_timeout(input: &Channel, command: &[u8], timeout: Duration) -> Result<String, &'static str> {
     // Serialize reads. On transport loss retire this channel so a late reply can
     // never be attributed to a later request.
     let mut slot = input.lock().map_err(|_| "unavailable")?;
@@ -222,7 +460,7 @@ fn request(input: &Channel, command: &[u8]) -> Result<String, &'static str> {
         .and_then(|_| output.flush())
         .map_err(|_| "unavailable")?;
     drop(output);
-    let line = receiver.recv_timeout(Duration::from_secs(6)).map_err(|_| "unavailable")?;
+    let line = receiver.recv_timeout(timeout).map_err(|_| "unavailable")?;
     *slot = Some(receiver);
     Ok(line)
 }

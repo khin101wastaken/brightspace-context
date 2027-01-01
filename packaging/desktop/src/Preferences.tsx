@@ -1,5 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import type { AppMode } from './Companion';
 import {
   Power,
   Copy,
@@ -41,15 +42,40 @@ export function Tabs({
 
 const background = 'Keep running when the window closes';
 
-export function usePreferences(isolated: boolean) {
+type AnalyticsState = { configured: boolean; enabled: boolean };
+type ControlsState = {
+  analytics: AnalyticsState | null;
+  allowTemporaryExports: boolean | null;
+};
+type UpdateResult = {
+  status: string;
+  currentVersion: string | null;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  message: string;
+};
+
+export function usePreferences(appMode: AppMode, controlsOwner: boolean) {
+  const isolated = appMode !== 'fixture';
+  const production = appMode === 'production';
   const [theme, setTheme] = useState('Dark');
   const [flags, setFlags] = useState<Record<string, boolean>>({
-    'Launch at sign-in': true,
+    'Launch at sign-in': !isolated,
     [background]: !isolated,
   });
   const [busy, setBusy] = useState(false);
   const [backgroundReady, setBackgroundReady] = useState(!isolated);
+  const [startupReady, setStartupReady] = useState(appMode === 'fixture');
   const [error, setError] = useState('');
+  const [controls, setControls] = useState<ControlsState | null>(null);
+  const [controlsBusy, setControlsBusy] = useState(false);
+  const [controlsMessage, setControlsMessage] = useState('');
+  const [updateBusy, setUpdateBusy] = useState(false);
+  const [updateResult, setUpdateResult] = useState<UpdateResult | null>(null);
+  const [updateError, setUpdateError] = useState('');
+  const controlsReadGen = useRef(0);
+  const controlsWriteActive = useRef(false);
+
   useEffect(() => {
     if (!isolated) return;
     invoke<boolean>('background_state').then(
@@ -60,6 +86,38 @@ export function usePreferences(isolated: boolean) {
       () => setError('Background preference unavailable.'),
     );
   }, [isolated]);
+
+  useEffect(() => {
+    if (!production) return;
+    invoke<boolean>('startup_state').then(
+      (enabled) => {
+        setFlags((current) => ({ ...current, 'Launch at sign-in': enabled }));
+        setStartupReady(true);
+      },
+      () => setError('Startup preference unavailable.'),
+    );
+  }, [production]);
+
+  const refreshControls = useCallback(async () => {
+    if (!controlsOwner || controlsWriteActive.current) return;
+    const id = ++controlsReadGen.current;
+    try {
+      const next = await invoke<ControlsState>('controls_state');
+      if (id !== controlsReadGen.current || controlsWriteActive.current) return;
+      setControls(next);
+      setControlsMessage('');
+    } catch {
+      if (id !== controlsReadGen.current || controlsWriteActive.current) return;
+      setControls(null);
+      setControlsMessage('Companion controls are unavailable. Cached files remain readable.');
+    }
+  }, [controlsOwner]);
+
+  useEffect(() => {
+    if (!controlsOwner) return;
+    void refreshControls();
+  }, [controlsOwner, refreshControls]);
+
   async function updateBackground() {
     if (busy) return;
     setBusy(true);
@@ -74,11 +132,106 @@ export function usePreferences(isolated: boolean) {
       setBusy(false);
     }
   }
+
+  async function updateStartup() {
+    if (!production || busy || !startupReady) return;
+    setBusy(true);
+    const enabled = !flags['Launch at sign-in'];
+    try {
+      await invoke('set_startup', { enabled });
+      setFlags((current) => ({ ...current, 'Launch at sign-in': enabled }));
+      setError('');
+    } catch {
+      setError('Could not change Launch at sign-in.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function updateAnalytics() {
+    if (!controlsOwner || controlsWriteActive.current || !controls?.analytics?.configured) return;
+    const enabled = !controls.analytics.enabled;
+    controlsWriteActive.current = true;
+    controlsReadGen.current++;
+    setControlsBusy(true);
+    try {
+      const next = await invoke<ControlsState>('set_analytics', { enabled });
+      setControls((current) => ({
+        analytics: next.analytics ?? current?.analytics ?? null,
+        allowTemporaryExports: current?.allowTemporaryExports ?? null,
+      }));
+      setControlsMessage(
+        enabled
+          ? 'Usage reports enabled. Counts are sent after each UTC day ends.'
+          : 'Usage reports turned off. Unsent counts and the installation ID were deleted.',
+      );
+    } catch {
+      setControlsMessage('Could not update usage reporting.');
+    } finally {
+      controlsWriteActive.current = false;
+      setControlsBusy(false);
+    }
+  }
+
+  async function updateExports() {
+    if (
+      !controlsOwner ||
+      controlsWriteActive.current ||
+      controls?.allowTemporaryExports === null ||
+      !controls
+    )
+      return;
+    const enabled = !controls.allowTemporaryExports;
+    controlsWriteActive.current = true;
+    controlsReadGen.current++;
+    setControlsBusy(true);
+    try {
+      const next = await invoke<ControlsState>('set_exports', { enabled });
+      setControls((current) => ({
+        analytics: current?.analytics ?? null,
+        allowTemporaryExports: next.allowTemporaryExports ?? current?.allowTemporaryExports ?? null,
+      }));
+      setControlsMessage(
+        enabled
+          ? 'Temporary plaintext exports enabled (15-minute expiry).'
+          : 'Temporary plaintext exports disabled and cleared.',
+      );
+    } catch {
+      setControlsMessage('Could not update temporary export setting.');
+    } finally {
+      controlsWriteActive.current = false;
+      setControlsBusy(false);
+    }
+  }
+
+  async function runUpdateCheck() {
+    if (!controlsOwner || updateBusy) return;
+    setUpdateBusy(true);
+    setUpdateError('');
+    try {
+      const result = await invoke<UpdateResult>('check_update');
+      setUpdateResult(result);
+    } catch {
+      setUpdateResult(null);
+      setUpdateError('Could not check for updates.');
+    } finally {
+      setUpdateBusy(false);
+    }
+  }
+
+  async function openSetupGuide() {
+    try {
+      await invoke('open_setup_guide');
+    } catch {
+      setUpdateError('Could not open the setup guide.');
+    }
+  }
+
   async function quit() {
     try {
       await invoke('quit_preview');
     } catch {
-      setError('Could not quit the preview.');
+      setError(production ? 'Could not quit the app.' : 'Could not quit the preview.');
     }
   }
   useEffect(() => {
@@ -94,15 +247,31 @@ export function usePreferences(isolated: boolean) {
     return () => system.removeEventListener('change', apply);
   }, [theme, flags]);
   return {
+    appMode,
+    controlsOwner,
     theme,
     setTheme,
     flags,
     setFlags,
     isolated,
+    production,
     busy,
     backgroundReady,
+    startupReady,
     error,
+    controls,
+    controlsBusy,
+    controlsMessage,
+    refreshControls,
+    updateAnalytics,
+    updateExports,
+    updateBusy,
+    updateResult,
+    updateError,
+    runUpdateCheck,
+    openSetupGuide,
     updateBackground,
+    updateStartup,
     quit,
   };
 }
@@ -113,6 +282,7 @@ type PauseProps = {
   pauseDisabled: boolean;
   retrievalStatus?: string;
   pauseMessage?: string;
+  liveVersion?: string;
 };
 export function SettingsPage({
   prefs,
@@ -121,21 +291,58 @@ export function SettingsPage({
   pauseDisabled,
   retrievalStatus,
   pauseMessage,
+  liveVersion,
 }: { prefs: ReturnType<typeof usePreferences> } & PauseProps) {
   const [tab, change] = useState('General');
   const [checked, check] = useState(false);
-  const { theme, setTheme, flags, setFlags, isolated, busy, error, updateBackground, quit } = prefs;
+  const {
+    theme,
+    setTheme,
+    flags,
+    setFlags,
+    isolated,
+    production,
+    controlsOwner,
+    busy,
+    error,
+    controls,
+    controlsBusy,
+    controlsMessage,
+    updateAnalytics,
+    updateExports,
+    updateBusy,
+    updateResult,
+    updateError,
+    runUpdateCheck,
+    openSetupGuide,
+    updateBackground,
+    updateStartup,
+    quit,
+  } = prefs;
+  useEffect(() => {
+    if (tab === 'Privacy' && controlsOwner) void prefs.refreshControls();
+  }, [tab, controlsOwner, prefs.refreshControls]);
   function option(Icon: LucideIcon, label: string) {
     const pause = label === 'Pause retrieval';
-    const native = isolated && label === background;
+    const nativeBackground = isolated && label === background;
+    const nativeStartup = isolated && label === 'Launch at sign-in';
     return (
       <button
         className="setting"
         role="switch"
         aria-checked={pause ? paused : !!flags[label]}
-        disabled={pause ? pauseDisabled : native && (busy || !prefs.backgroundReady)}
+        disabled={
+          pause
+            ? pauseDisabled
+            : nativeBackground
+              ? busy || !prefs.backgroundReady
+              : nativeStartup
+                ? !production || busy || !prefs.startupReady
+                : false
+        }
         onClick={() => {
-          if (native) return updateBackground();
+          if (nativeBackground) return updateBackground();
+          if (nativeStartup) return updateStartup();
           if (pause) return toggle();
           setFlags({ ...flags, [label]: !flags[label] });
         }}
@@ -146,6 +353,8 @@ export function SettingsPage({
       </button>
     );
   }
+  const analyticsState = controls?.analytics ?? null;
+  const exportsState = controls?.allowTemporaryExports ?? null;
   return (
     <article className="preferences">
       <h1>Settings</h1>
@@ -158,6 +367,9 @@ export function SettingsPage({
         <>
           <h2>Startup</h2>
           {option(Power, 'Launch at sign-in')}
+          {isolated && !production && (
+            <p>Launch at sign-in is available in the installed app.</p>
+          )}
           {option(Copy, background)}
           {isolated && (
             <div className="setting">
@@ -167,7 +379,7 @@ export function SettingsPage({
                   (flags[background] ? 'Background on · Use the tray to reopen' : 'Background off')}
               </small>
               <button className="outline" disabled={busy} onClick={quit}>
-                Quit preview
+                {production ? 'Quit' : 'Quit preview'}
               </button>
             </div>
           )}
@@ -189,11 +401,32 @@ export function SettingsPage({
             <div>
               Brightspace Context
               <small role="status">
-                {checked ? 'Sample build is up to date' : 'Version 0.10.1.8 · Local build'}
+                {controlsOwner
+                  ? updateBusy
+                    ? 'Checking for updates…'
+                    : updateError ||
+                      updateResult?.message ||
+                      (liveVersion ? 'Version ' + liveVersion : 'Version unavailable')
+                  : isolated
+                    ? liveVersion
+                      ? 'Version ' + liveVersion + ' · Managed by owning window'
+                      : 'Update checks require the owning app'
+                    : checked
+                      ? 'Sample build is up to date'
+                      : 'Version 0.10.1.8 · Local build'}
               </small>
             </div>
-            <button className="outline" onClick={() => check(true)}>
-              Check for updates
+            {controlsOwner && updateResult?.updateAvailable && (
+              <button className="outline" onClick={openSetupGuide}>
+                Open setup guide <ArrowUpRight />
+              </button>
+            )}
+            <button
+              className="outline"
+              disabled={isolated ? !controlsOwner || updateBusy : false}
+              onClick={() => (controlsOwner ? void runUpdateCheck() : check(true))}
+            >
+              {updateBusy ? 'Checking…' : 'Check for updates'}
             </button>
           </div>
         </>
@@ -217,8 +450,58 @@ export function SettingsPage({
       {tab === 'Privacy' && (
         <>
           <h2>Usage reporting</h2>
-          {option(Lock, 'Share daily usage totals')}
-          <p>This preview sends no data. Plaintext exports are disabled.</p>
+          {controlsOwner ? (
+            <>
+              <button
+                className="setting"
+                role="switch"
+                aria-checked={analyticsState?.enabled === true}
+                disabled={controlsBusy || !analyticsState?.configured}
+                onClick={() => void updateAnalytics()}
+              >
+                <Lock />
+                Share daily usage totals
+                <span className="switch" />
+              </button>
+              <p role="status">
+                {analyticsState === null
+                  ? 'Usage reporting status unavailable.'
+                  : analyticsState.configured
+                    ? analyticsState.enabled
+                      ? 'On. Counts are sent after each UTC day ends.'
+                      : 'Off. No usage reports are collected or sent.'
+                    : 'Reporting is unavailable in this setup. No usage reports are collected or sent.'}
+              </p>
+              <h2>Temporary plaintext exports</h2>
+              <button
+                className="setting"
+                role="switch"
+                aria-checked={exportsState === true}
+                disabled={controlsBusy || exportsState === null}
+                onClick={() => void updateExports()}
+              >
+                <Lock />
+                Allow temporary plaintext exports
+                <span className="switch" />
+              </button>
+              <p>
+                {exportsState === null
+                  ? 'Export setting unavailable.'
+                  : 'Compatibility only. Creates unencrypted local copies that expire after 15 minutes and are removed on normal shutdown. The persistent cache stays encrypted.'}
+              </p>
+              {controlsMessage && <p role="status">{controlsMessage}</p>}
+            </>
+          ) : isolated ? (
+            <>
+              <p>Privacy and export settings are managed by the owning desktop window.</p>
+              <p>Plaintext exports remain off by default.</p>
+            </>
+          ) : (
+            <>
+              {option(Lock, 'Share daily usage totals')}
+              <p>This preview sends no data. Plaintext exports are disabled.</p>
+            </>
+          )}
         </>
       )}
       {tab === 'Advanced' && (

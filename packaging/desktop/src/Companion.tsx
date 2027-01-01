@@ -2,6 +2,8 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { RefreshCw, SquareTerminal } from 'lucide-react';
 
+export type AppMode = 'fixture' | 'isolated' | 'production';
+
 type Health = {
   session: 'unknown' | 'demo' | 'demo-ready' | 'demo-expired';
   ownership: 'owned' | 'existing';
@@ -9,6 +11,16 @@ type Health = {
   connectionState: 'connected' | 'unpaired' | 'disconnected';
 };
 type Result = Health | { error: string };
+
+export async function getAppMode(): Promise<AppMode> {
+  if (!isTauri()) return 'fixture';
+  try {
+    const mode = await invoke<string>('app_mode');
+    return mode === 'production' || mode === 'isolated' ? mode : 'fixture';
+  } catch {
+    return 'fixture';
+  }
+}
 
 export async function getStatus(): Promise<Result | null> {
   if (!isTauri()) return null;
@@ -80,16 +92,31 @@ export function useCompanion(initial: Result | null, paused: boolean | null) {
 
 export type LiveStatus = NonNullable<ReturnType<typeof useCompanion>>;
 
-export function CompanionPanel({ live, paused }: { live: LiveStatus; paused: boolean }) {
+export function CompanionPanel({
+  live,
+  paused,
+  appMode = 'isolated',
+}: {
+  live: LiveStatus;
+  paused: boolean;
+  appMode?: AppMode;
+}) {
   const { result, chrome, refresh, loading, checked } = live;
   const available = 'version' in result;
   const demo = available && result.session !== 'unknown';
+  const production = appMode === 'production';
   return (
     <article className="preferences integrations">
       <header>
         <div>
           <h1>Integrations</h1>
-          <p>{demo ? 'Isolated demo profile' : 'Isolated profile · Read-only status'}</p>
+          <p>
+            {demo
+              ? 'Isolated demo profile'
+              : production
+                ? 'Local companion'
+                : 'Isolated profile · Read-only status'}
+          </p>
         </div>
         <button className="outline" disabled={loading} onClick={refresh}>
           <RefreshCw />
@@ -105,9 +132,11 @@ export function CompanionPanel({ live, paused }: { live: LiveStatus; paused: boo
             <small>{available ? 'Version ' + result.version : 'Status check failed'}</small>
             {available && (
               <small>
-                {result.ownership === 'owned'
-                  ? 'Started by this preview'
-                  : 'Using existing companion'}
+                {production
+                  ? 'Managed by this app'
+                  : result.ownership === 'owned'
+                    ? 'Started by this preview'
+                    : 'Using existing companion'}
               </small>
             )}
           </div>

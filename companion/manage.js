@@ -12,7 +12,7 @@ const assets=new Map([
   ['/manage/icon.png',['../../extension/icons/icon-48.png','image/png']],
 ]);
 
-export function createManagement({token,directory,pairingCode,getScope,connected,browserPaired,automaticRetrieval,changeRetrieval,revoke,getAnalytics,port}) {
+export function createManagement({token,directory,pairingCode,getScope,connected,browserPaired,automaticRetrieval,changeRetrieval,revoke,getAnalytics,getExportsEnabled,setExportsEnabled,exportTtlMs,port}) {
   if(typeof token!=='string' || !/^[a-f0-9]{64}$/.test(token)) throw new Error('Invalid management token.');
   const expected=Buffer.from('Bearer '+token);
   let register;
@@ -51,6 +51,26 @@ export function createManagement({token,directory,pairingCode,getScope,connected
       if(enabled!==value.enabled) return send(409,{error:'Chrome did not confirm the change.'});
       return send(200,{enabled});
     }
+    if(req.method==='POST' && url.pathname==='/manage/api/exports') {
+      if(url.search || req.headers['content-type']!=='application/json') return send(400,{error:'Invalid export setting request.'});
+      const chunks=[];let length=0;
+      for await(const chunk of req) {
+        length+=chunk.length;
+        if(length>128) return send(413,{error:'Setting request is too large.'});
+        chunks.push(chunk);
+      }
+      let value;
+      try {value=JSON.parse(Buffer.concat(chunks).toString('utf8'));} catch {}
+      if(!value || typeof value!=='object' || Array.isArray(value) || Object.keys(value).length!==1 || typeof value.allowTemporaryExports!=='boolean')
+        return send(400,{error:'Expected a boolean export preference.'});
+      if(!setExportsEnabled) return send(503,{error:'Temporary export settings are unavailable.'});
+      try {
+        const updated=await setExportsEnabled(value.allowTemporaryExports);
+        return send(200,{allowTemporaryExports:updated.allowTemporaryExports,...(Number.isSafeInteger(exportTtlMs) && exportTtlMs>0?{exportTtlMs}:{})});
+      } catch {
+        return send(500,{error:'Could not update temporary export setting.'});
+      }
+    }
     const provider=url.searchParams.get('library') || 'nyu';
     if(!['nyu','demo'].includes(provider)) return send(400,{error:'Unknown library.'});
     const {cache,requests}=getScope(provider);
@@ -58,7 +78,8 @@ export function createManagement({token,directory,pairingCode,getScope,connected
       const [stats,documents,pending]=await Promise.all([cache.stats(),cache.list(),requests.pendingDocuments()]);
       const isConnected=connected(provider);
       const connectionState=isConnected?'connected':browserPaired()?'disconnected':'unpaired';
-      return send(200,{version:COMPANION_VERSION,pairingCode,connected:isConnected,connectionState,analytics:getAnalytics?.()?.status?.() || {enabled:false,configured:false},stats,pending,
+      const allowTemporaryExports=typeof getExportsEnabled==='function'?getExportsEnabled()===true:undefined;
+      return send(200,{version:COMPANION_VERSION,pairingCode,connected:isConnected,connectionState,analytics:getAnalytics?.()?.status?.() || {enabled:false,configured:false},allowTemporaryExports,...(allowTemporaryExports!==undefined && Number.isSafeInteger(exportTtlMs) && exportTtlMs>0?{exportTtlMs}:{}),stats,pending,
         automaticRetrieval:automaticRetrieval?.(),
         documents:documents.map(({id,title,courseTitle,extension,bytes,fetchedAt})=>({id,title,courseTitle,extension,bytes,fetchedAt}))});
     }

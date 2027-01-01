@@ -35,6 +35,7 @@ export function createRetrievalReader(child, timeoutMs) {
       const onMessage = (message) => {
         if (
           !message || typeof message !== 'object' || Array.isArray(message) ||
+          (Object.hasOwn(message, 'channel') && message.channel !== 'retrieval') ||
           message.id !== id || (typeof message.enabled !== 'boolean' && message.enabled !== null)
         ) return;
         finish(writing && message.enabled !== enabled ? null : message.enabled);

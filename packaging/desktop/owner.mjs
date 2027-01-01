@@ -5,6 +5,7 @@ import { probe, root, endpoint } from './discovery.mjs';
 import { acquire } from './lifecycle.mjs';
 import { selectCompanion } from './discovery-policy.mjs';
 import { createRetrievalReader } from './retrieval-reader.mjs';
+import { createControlsReader } from './controls-reader.mjs';
 
 async function start(slot, onDemo, profile, port) {
   if (onDemo && (!profile || join(root, basename(profile)) !== profile))
@@ -85,7 +86,12 @@ async function start(slot, onDemo, profile, port) {
     } else if (outcome !== 'ready') throw Error('Unexpected service response');
     const handle = await probe(slot);
     if (!handle || !child.connected) throw Error('Missing service');
-    return { ...handle, stop, retrieval: onDemo ? undefined : createRetrievalReader(child) };
+    return {
+      ...handle,
+      stop,
+      retrieval: onDemo ? undefined : createRetrievalReader(child),
+      controls: onDemo ? undefined : createControlsReader(child),
+    };
   } catch (error) {
     await stop();
     throw error;
@@ -106,10 +112,16 @@ export async function openSession(slot, onDemo, profile, port = 0, legacy) {
       return owned;
     },
   });
-  if (!owned?.retrieval) return session;
+  if (!owned?.retrieval || !owned?.controls) return session;
   return Object.freeze({
     ...session,
     readRetrieval: () => owned.retrieval(),
-    changeRetrieval: enabled => typeof enabled === 'boolean' ? owned.retrieval(enabled) : null,
+    changeRetrieval: (enabled) => (typeof enabled === 'boolean' ? owned.retrieval(enabled) : null),
+    readControls: () => owned.controls.read(),
+    changeAnalytics: (enabled) =>
+      typeof enabled === 'boolean' ? owned.controls.setAnalytics(enabled) : null,
+    changeExports: (enabled) =>
+      typeof enabled === 'boolean' ? owned.controls.setExports(enabled) : null,
+    checkUpdate: () => owned.controls.checkUpdate(),
   });
 }

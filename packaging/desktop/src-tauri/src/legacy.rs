@@ -167,7 +167,7 @@ mod win32 {
         Ok(text.encode_utf16().chain(std::iter::once(0)).collect())
     }
 
-    fn current_username() -> Result<String, ()> {
+    pub(crate) fn current_username() -> Result<String, ()> {
         let mut buf = vec![0u16; 257];
         let mut len = buf.len() as u32;
         // SAFETY: `buf` is valid for `len` UTF-16 code units and `len` is initialized.
@@ -248,6 +248,8 @@ mod win32 {
 
 #[cfg(windows)]
 pub use win32::{check_production_legacy, show_blocked_dialog};
+#[cfg(windows)]
+pub(crate) use win32::current_username;
 
 #[cfg(test)]
 mod tests {

@@ -39,6 +39,10 @@ export async function withProfile(run, slot = randomBytes(16).toString('hex'), o
       status: () => session.status(),
       readRetrieval: session.readRetrieval,
       changeRetrieval: session.changeRetrieval,
+      readControls: session.readControls,
+      changeAnalytics: session.changeAnalytics,
+      changeExports: session.changeExports,
+      checkUpdate: session.checkUpdate,
       restartCompanion,
     });
   } finally {
@@ -55,6 +59,10 @@ export async function launch({
   retrieval,
   readRetrieval,
   changeRetrieval,
+  readControls,
+  changeAnalytics,
+  changeExports,
+  checkUpdate,
   catalog,
   codex,
   signal,
@@ -90,6 +98,12 @@ export async function launch({
         'background',
         'background-on',
         'background-off',
+        'controls',
+        'analytics-on',
+        'analytics-off',
+        'exports-on',
+        'exports-off',
+        'check-update',
       ].includes(line)
     )
       return;
@@ -103,6 +117,21 @@ export async function launch({
       if (line === 'background-on' || line === 'background-off') {
         await saveBackground(preferences, line === 'background-on');
         if (child.stdin.writable) child.stdin.write('saved\n');
+        return;
+      }
+      if (
+        ['controls', 'analytics-on', 'analytics-off', 'exports-on', 'exports-off', 'check-update'].includes(line)
+      ) {
+        if (ownership !== 'owned' || checkDemo) throw Error('Owner required');
+        let value = null;
+        if (line === 'controls') value = await readControls?.();
+        else if (line === 'analytics-on' || line === 'analytics-off')
+          value = await changeAnalytics?.(line === 'analytics-on');
+        else if (line === 'exports-on' || line === 'exports-off')
+          value = await changeExports?.(line === 'exports-on');
+        else if (line === 'check-update') value = await checkUpdate?.();
+        if (!value) throw Error('Controls unavailable');
+        if (child.stdin.writable) child.stdin.write(JSON.stringify(value) + '\n');
         return;
       }
       if (['retrieval-state', 'retrieval-pause', 'retrieval-resume'].includes(line)) {

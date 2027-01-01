@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { getStatus, useCompanion, CompanionPanel, type LiveStatus } from './Companion';
+import {
+  getAppMode,
+  getStatus,
+  useCompanion,
+  CompanionPanel,
+  type AppMode,
+  type LiveStatus,
+} from './Companion';
 import { DemoCatalog, useDemoCatalog } from './DemoCatalog';
 import { useRetrieval } from './useRetrieval';
 import {
@@ -207,7 +214,13 @@ function Inspector({ item, close, preview }: { preview: boolean; item: Item; clo
   );
 }
 
-function Home({ status }: { status: Awaited<ReturnType<typeof getStatus>> }) {
+function Home({
+  status,
+  appMode,
+}: {
+  status: Awaited<ReturnType<typeof getStatus>>;
+  appMode: AppMode;
+}) {
   const demo = !!status && 'session' in status && status.session !== 'unknown';
   const [page, navigate] = useState<Page>(status ? 'Integrations' : 'Home');
   const observe =
@@ -224,7 +237,15 @@ function Home({ status }: { status: Awaited<ReturnType<typeof getStatus>> }) {
   const [eventId, inspect] = useState<string | null>('pdf');
   const [generation, reset] = useState(0);
   const [configured, configure] = useState(true);
-  const prefs = usePreferences(!!live);
+  const controlsOwner =
+    appMode === 'production' ||
+    (appMode === 'isolated' &&
+      !demo &&
+      !!status &&
+      'ownership' in status &&
+      status.ownership === 'owned');
+  const prefs = usePreferences(appMode, controlsOwner);
+  const liveVersion = live && 'version' in live.result ? live.result.version : undefined;
   const [samplePaused, pause] = useState(mode === 'paused');
   const paused = live ? retrieval.paused === true : samplePaused;
   const retrievalStatus = live && !demo && retrieval.paused === null ? 'Retrieval unknown' : undefined;
@@ -343,10 +364,11 @@ function Home({ status }: { status: Awaited<ReturnType<typeof getStatus>> }) {
             pauseDisabled={pauseDisabled}
             retrievalStatus={retrievalStatus}
             pauseMessage={demo && retrieval.error ? 'Check pairing in Chrome.' : undefined}
+            liveVersion={liveVersion}
           />
         ) : page === 'Integrations' ? (
           live ? (
-            <CompanionPanel live={live} paused={demo && paused} />
+            <CompanionPanel live={live} paused={demo && paused} appMode={appMode} />
           ) : (
             <Integrations
               mode={mode}
@@ -548,4 +570,6 @@ function Home({ status }: { status: Awaited<ReturnType<typeof getStatus>> }) {
 }
 const root = createRoot(document.getElementById('root')!);
 root.render(<p role="status">Opening preview…</p>);
-getStatus().then((status) => root.render(<Home status={status} />));
+Promise.all([getStatus(), getAppMode()]).then(([status, appMode]) =>
+  root.render(<Home status={status} appMode={appMode} />),
+);
