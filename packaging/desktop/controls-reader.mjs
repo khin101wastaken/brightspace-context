@@ -1,13 +1,18 @@
-const ACTIONS = new Set(['controls-read', 'analytics-change', 'exports-change', 'check-update']);
+const ACTIONS = new Set(['controls-read', 'analytics-change', 'exports-change', 'sync-schedule-change', 'check-update']);
+const SEMESTER_ID_RE = /^\d{1,64}$/;
 
 export function createControlsReader(child, timeoutMs) {
   let nextId = 0;
   let pending = false;
 
-  function request(action, enabled) {
+  function request(action, value) {
     if (!ACTIONS.has(action)) return Promise.resolve(null);
-    const writing = action === 'analytics-change' || action === 'exports-change';
-    if (writing && typeof enabled !== 'boolean') return Promise.resolve(null);
+    const writingBool = action === 'analytics-change' || action === 'exports-change';
+    const writingSchedule = action === 'sync-schedule-change';
+    if (writingBool && typeof value !== 'boolean') return Promise.resolve(null);
+    if (writingSchedule && value !== null && (typeof value !== 'string' || !SEMESTER_ID_RE.test(value))) {
+      return Promise.resolve(null);
+    }
     if (
       pending ||
       !child?.connected ||
@@ -20,11 +25,11 @@ export function createControlsReader(child, timeoutMs) {
     pending = true;
     nextId = nextId >= Number.MAX_SAFE_INTEGER ? 1 : nextId + 1;
     const id = nextId;
-    const limit = timeoutMs ?? (action === 'check-update' ? 9500 : writing ? 4800 : 3200);
+    const limit = timeoutMs ?? (action === 'check-update' ? 9500 : writingBool || writingSchedule ? 4800 : 3200);
     return new Promise((resolve) => {
       let settled = false;
       let timer;
-      const finish = (value) => {
+      const finish = (result) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
@@ -34,7 +39,7 @@ export function createControlsReader(child, timeoutMs) {
         child.off('exit', onFail);
         child.off('close', onFail);
         pending = false;
-        resolve(value);
+        resolve(result);
       };
       const onFail = () => finish(null);
       const onMessage = (message) => {
@@ -56,7 +61,11 @@ export function createControlsReader(child, timeoutMs) {
       child.on('close', onFail);
       timer = setTimeout(onFail, limit);
       try {
-        const payload = writing ? { action, id, enabled } : { action, id };
+        const payload = writingBool
+          ? { action, id, enabled: value }
+          : writingSchedule
+            ? { action, id, semesterId: value }
+            : { action, id };
         child.send(payload, (error) => {
           if (error) finish(null);
         });
@@ -70,6 +79,7 @@ export function createControlsReader(child, timeoutMs) {
     read: () => request('controls-read'),
     setAnalytics: (enabled) => request('analytics-change', enabled),
     setExports: (enabled) => request('exports-change', enabled),
+    setSyncSchedule: (semesterId) => request('sync-schedule-change', semesterId),
     checkUpdate: () => request('check-update'),
   });
 }

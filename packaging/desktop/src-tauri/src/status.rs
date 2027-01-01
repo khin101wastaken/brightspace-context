@@ -353,6 +353,51 @@ pub async fn set_exports(bridge: tauri::State<'_, Bridge>, enabled: bool) -> Res
 }
 
 #[tauri::command]
+pub async fn set_sync_schedule(
+    bridge: tauri::State<'_, Bridge>,
+    semester_id: Option<String>,
+) -> Result<ControlsState, &'static str> {
+    if let Some(id) = semester_id.as_deref() {
+        if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("invalid");
+        }
+    }
+    match bridge.mode() {
+        AppMode::Isolated => {
+            let input = Arc::clone(bridge.channel.as_ref().ok_or("unavailable")?);
+            tauri::async_runtime::spawn_blocking(move || {
+                let cmd = match semester_id.as_deref() {
+                    None => b"sync-schedule-off\n".to_vec(),
+                    Some(id) => format!("sync-schedule-set {id}\n").into_bytes(),
+                };
+                let line = request(&input, &cmd)?;
+                let parsed = serde_json::from_str::<ControlsState>(&line).map_err(|_| "unavailable")?;
+                if parsed.sync_schedule.as_ref().is_some_and(|s| {
+                    s.owner == "companion"
+                        && s.handed_over
+                        && !s.unsupported
+                        && s.semester_id.as_deref() == semester_id.as_deref()
+                }) {
+                    Ok(parsed)
+                } else {
+                    Err("unavailable")
+                }
+            })
+            .await
+            .map_err(|_| "unavailable")?
+        }
+        #[cfg(windows)]
+        AppMode::Production => {
+            let owner = Arc::clone(bridge.owner.as_ref().ok_or("unavailable")?);
+            tauri::async_runtime::spawn_blocking(move || owner.set_sync_schedule(semester_id.as_deref()))
+                .await
+                .map_err(|_| "unavailable")?
+        }
+        _ => Err("unavailable"),
+    }
+}
+
+#[tauri::command]
 pub async fn check_update(bridge: tauri::State<'_, Bridge>) -> Result<UpdateCheckResult, &'static str> {
     match bridge.mode() {
         AppMode::Isolated => {

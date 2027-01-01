@@ -79,6 +79,7 @@ async function activeCourse() {
   if(!target?.courseId) throw new Error('Open a course in Brightspace, then reopen Resources from the extension to scan that source course.');
   return validateTarget(chrome.tabs,target);
 }
+let companionSchedule=null,scheduleReadGen=0;
 async function refreshSavedCourses() {
   libraryValues=await privateStorage.get(null);
   $('storage-status').textContent=hosted?'Sample outlines are stored in this browser.':libraryValues.storageProtection.message;
@@ -100,7 +101,39 @@ async function refreshSavedCourses() {
   const schedule=$('auto-sync-term');
   if(provider==='nyu' && schedule) {
     $('auto-sync-settings').hidden=false;
-    renderAutoSyncPicker(schedule,$('auto-sync-hint'),semesters,libraryValues);
+    if(libraryValues.companionPairing?.token) {
+      const gen=++scheduleReadGen;
+      companionSchedule={status:'loading'};
+      renderAutoSyncPicker(schedule,$('auto-sync-hint'),semesters,{...libraryValues,companionSchedule});
+      void send({type:'sync-schedule-get'}).then(result=>{
+        if(gen!==scheduleReadGen) return;
+        if(!result?.ok) {
+          companionSchedule={status:'unknown',message:'Automatic sync status unavailable. Retry when the companion is running.'};
+        } else if(result.unsupported) {
+          companionSchedule={status:'unsupported',unsupported:true};
+        } else if(result.handedOver) {
+          companionSchedule={status:'companion',handedOver:true,semesterId:result.semesterId??null,enabledAt:result.enabledAt??null};
+        } else if(result.cleanupFailed) {
+          companionSchedule={status:'unknown',message:'Could not clear previous desktop sync state. Refresh and try again.'};
+        } else if(result.rolledBack) {
+          libraryValues.autoCatalogSync=null;
+          companionSchedule={status:'unknown',message:'Companion changed to an older version. Refresh to use browser scheduling; your saved desktop schedule stays intact if you upgrade back unless you change it here.'};
+        } else if(result.allowChromeSchedule===true) {
+          companionSchedule={status:'chrome',allowChromeSchedule:true};
+        } else {
+          companionSchedule={status:'unknown',message:'Waiting for automatic sync handover with the companion.'};
+        }
+        renderAutoSyncPicker(schedule,$('auto-sync-hint'),semesters,{...libraryValues,companionSchedule});
+      }).catch(()=>{
+        if(gen!==scheduleReadGen) return;
+        companionSchedule={status:'unknown',message:'Automatic sync status unavailable. Retry when the companion is running.'};
+        renderAutoSyncPicker(schedule,$('auto-sync-hint'),semesters,{...libraryValues,companionSchedule});
+      });
+    } else {
+      scheduleReadGen++;
+      companionSchedule={status:'chrome',allowChromeSchedule:false};
+      renderAutoSyncPicker(schedule,$('auto-sync-hint'),semesters,{...libraryValues,companionSchedule});
+    }
   }
   select.value=selectedSemester;
   semesterPicker.refresh();
@@ -134,18 +167,46 @@ $('auto-sync-term')?.addEventListener('change',async event=>{
   const semesterId=select.value;
   if(provider!=='nyu')return;
   select.disabled=true;
+  scheduleReadGen++;
   try {
-    if(semesterId) {
-      const {companionPairing}=await privateStorage.get('companionPairing');
-      if(!companionPairing?.token) throw new Error(companionPairing?.paired?'Start the companion, then select the semester again.':'Pair Chrome with the companion before enabling automatic sync.');
+    if(companionSchedule?.status==='unsupported' || companionSchedule?.unsupported) throw new Error('Automatic sync schedule uses a newer format. Existing settings were preserved.');
+    if(companionSchedule?.status!=='companion' && !(companionSchedule?.status==='chrome' && companionSchedule.allowChromeSchedule===true)) {
+      throw new Error('Automatic sync status is still loading or unavailable. Try again in a moment.');
     }
-    const autoCatalogSync=semesterId?{semesterId,enabledAt:Date.now()}:null;
-    if(autoCatalogSync) await privateStorage.set({autoCatalogSync});else await privateStorage.remove('autoCatalogSync');
-    libraryValues.autoCatalogSync=autoCatalogSync;
+    if(companionSchedule.status==='companion') {
+      const result=await send({type:'sync-schedule-set',semesterId:semesterId || null});
+      if(!result?.ok) throw new Error(result?.error || 'Could not update automatic sync.');
+      if(result.handedOver===true) {
+        companionSchedule={status:'companion',handedOver:true,semesterId:result.semesterId??null,enabledAt:result.enabledAt??null};
+        return;
+      }
+      if(result.cleanupFailed) {
+        companionSchedule={status:'unknown',message:'Could not clear previous desktop sync state. Refresh and try again.'};
+        select.value='';
+        $('auto-sync-hint').textContent=companionSchedule.message;
+        return;
+      }
+      if(result.rolledBack) {
+        libraryValues.autoCatalogSync=null;
+        companionSchedule={status:'unknown',message:'Companion changed to an older version. Refresh to use browser scheduling; your saved desktop schedule stays intact if you upgrade back unless you change it here.'};
+        select.value='';
+        $('auto-sync-hint').textContent=companionSchedule.message;
+        return;
+      }
+      if(result.allowChromeSchedule!==true) {
+        throw new Error('Companion did not confirm automatic sync ownership.');
+      }
+      companionSchedule={status:'chrome',allowChromeSchedule:true};
+    }
+    const legacy=await send({type:'sync-schedule-set',mode:'legacy',semesterId:semesterId || null});
+    if(!legacy?.ok) throw new Error(legacy?.error || 'Could not update automatic sync.');
+    libraryValues.autoCatalogSync=legacy.autoCatalogSync??null;
   } catch(error) {
-    select.value=libraryValues.autoCatalogSync?.semesterId || '';
+    select.value=companionSchedule?.status==='companion'?(companionSchedule.semesterId || ''):companionSchedule?.status==='chrome' && companionSchedule.allowChromeSchedule?(libraryValues.autoCatalogSync?.semesterId || ''):'';
     $('auto-sync-hint').textContent=error.message;
-  } finally {select.disabled=false;}
+  } finally {
+    select.disabled=!(companionSchedule?.status==='companion' || (companionSchedule?.status==='chrome' && companionSchedule.allowChromeSchedule===true));
+  }
 });
 $('semester-select').addEventListener('change',()=>{selectedSemester=$('semester-select').value;currentCatalog=null;void refreshSavedCourses();});
 async function loadSemesters() {

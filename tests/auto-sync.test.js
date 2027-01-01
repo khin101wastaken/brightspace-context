@@ -108,7 +108,7 @@ test('skips demo and non-NYU active sources without syncing',async()=>{
   assert.deepEqual(switchedDuringWrite.synced,[]);
 });
 
-test('waits 6 hours since enabledAt and persists attempt number before sync',async()=>{
+test('waits 6 hours since enabledAt and persists bound attempt before sync',async()=>{
   const order=[];
   const h=createHarness({
     data:{autoCatalogSync:{semesterId:'123',enabledAt:BASE},companionPairing:{token:'tok'}},
@@ -116,8 +116,7 @@ test('waits 6 hours since enabledAt and persists attempt number before sync',asy
     set:async values=>{order.push(['set',values]);},
     sync:async semesterId=>{
       order.push(['sync',semesterId]);
-      assert.equal(typeof h.store.autoCatalogAttempt,'number');
-      assert.equal(h.store.autoCatalogAttempt,BASE+INTERVAL_MS);
+      assert.deepEqual(h.store.autoCatalogAttempt,{semesterId:'123',enabledAt:BASE,at:BASE+INTERVAL_MS});
     },
   });
   assert.equal(await h.autoSync.tick(),false);
@@ -129,7 +128,7 @@ test('waits 6 hours since enabledAt and persists attempt number before sync',asy
   h.setNow(BASE+INTERVAL_MS);
   assert.equal(await h.autoSync.tick(),true);
   assert.deepEqual(order,[
-    ['set',{autoCatalogAttempt:BASE+INTERVAL_MS}],
+    ['set',{autoCatalogAttempt:{semesterId:'123',enabledAt:BASE,at:BASE+INTERVAL_MS}}],
     ['sync','123'],
   ]);
   assert.deepEqual(h.synced,['123']);
@@ -200,7 +199,7 @@ test('backs off after failed attempt across restarts and ignores stale prior att
     sync:async()=>{throw new Error('sensitive backend detail');},
   });
   assert.equal(await h.autoSync.tick(),false);
-  assert.equal(h.store.autoCatalogAttempt,attemptAt);
+  assert.deepEqual(h.store.autoCatalogAttempt,{semesterId:'123',enabledAt:BASE,at:attemptAt});
   assert.deepEqual(h.synced,['123']);
 
   const restarted=createHarness({data:h.store,now:attemptAt+60_000});
@@ -211,7 +210,7 @@ test('backs off after failed attempt across restarts and ignores stale prior att
 
   restarted.setNow(attemptAt+INTERVAL_MS);
   assert.equal(await restarted.autoSync.tick(),true);
-  assert.equal(restarted.store.autoCatalogAttempt,attemptAt+INTERVAL_MS);
+  assert.deepEqual(restarted.store.autoCatalogAttempt,{semesterId:'123',enabledAt:BASE,at:attemptAt+INTERVAL_MS});
   assert.deepEqual(restarted.synced,['123']);
 
   const writeFailed=createHarness({
@@ -291,4 +290,122 @@ test('prevents overlap, reentry, and rechecks busy after awaits',async()=>{
   assert.equal(await busyAfterWrite.autoSync.tick(),false);
   assert.equal(busyAfterWrite.writes.length,1);
   assert.deepEqual(busyAfterWrite.synced,[]);
+});
+
+test('H10: switching semester mid-persist prevents stale sync and never suppresses new term',async()=>{
+  const h=createHarness({
+    data:{autoCatalogSync:{semesterId:'1',enabledAt:BASE},companionPairing:{token:'tok'}},
+    now:BASE+INTERVAL_MS,
+    set:async()=>{
+      h.store.autoCatalogSync={semesterId:'2',enabledAt:BASE+1000};
+    },
+  });
+  assert.equal(await h.autoSync.tick(),false);
+  assert.deepEqual(h.synced,[]);
+
+  // Term 2 is due from its own enabledAt + 6h even though term 1 wrote an attempt earlier.
+  h.setNow(BASE+1000+INTERVAL_MS);
+  assert.equal(await h.autoSync.tick(),true);
+  assert.deepEqual(h.synced,['2']);
+
+  // Switching term 2 with an older enabledAt than term 1's attempt must not be suppressed.
+  const h2=createHarness({
+    data:{
+      autoCatalogSync:{semesterId:'2',enabledAt:BASE},
+      companionPairing:{token:'tok'},
+      autoCatalogAttempt:{semesterId:'1',enabledAt:BASE,at:BASE+INTERVAL_MS+5000},
+    },
+    now:BASE+INTERVAL_MS,
+  });
+  assert.equal(await h2.autoSync.tick(),true);
+  assert.deepEqual(h2.synced,['2']);
+});
+
+test('H10: disabling, rotating pairing, or finishing manual sync during awaits prevents stale dispatch',async()=>{
+  const disabledDuringWrite=createHarness({
+    data:{autoCatalogSync:{semesterId:'1',enabledAt:BASE},companionPairing:{token:'tok'}},
+    now:BASE+INTERVAL_MS,
+    set:async()=>{disabledDuringWrite.store.autoCatalogSync=null;},
+  });
+  assert.equal(await disabledDuringWrite.autoSync.tick(),false);
+  assert.deepEqual(disabledDuringWrite.synced,[]);
+
+  const tokenRotatedDuringWrite=createHarness({
+    data:{autoCatalogSync:{semesterId:'1',enabledAt:BASE},companionPairing:{token:'tok-1'}},
+    now:BASE+INTERVAL_MS,
+    set:async()=>{tokenRotatedDuringWrite.store.companionPairing={token:'tok-2'};},
+  });
+  assert.equal(await tokenRotatedDuringWrite.autoSync.tick(),false);
+  assert.deepEqual(tokenRotatedDuringWrite.synced,[]);
+
+  const disconnectedDuringSource=createHarness({
+    data:{autoCatalogSync:{semesterId:'1',enabledAt:BASE},companionPairing:{token:'tok'}},
+    now:BASE+INTERVAL_MS,
+    getSource:async()=>{disconnectedDuringSource.store.companionPairing=null;},
+  });
+  assert.equal(await disconnectedDuringSource.autoSync.tick(),false);
+  assert.deepEqual(disconnectedDuringSource.synced,[]);
+
+  const manualFinishedDuringWrite=createHarness({
+    data:{autoCatalogSync:{semesterId:'1',enabledAt:BASE},companionPairing:{token:'tok'}},
+    now:BASE+INTERVAL_MS,
+    set:async()=>{manualFinishedDuringWrite.store.semesterSync={semesterId:'1',state:'complete',finishedAt:BASE+INTERVAL_MS};},
+  });
+  assert.equal(await manualFinishedDuringWrite.autoSync.tick(),false);
+  assert.deepEqual(manualFinishedDuringWrite.synced,[]);
+
+  const handedOver=createHarness({
+    data:{
+      autoCatalogSync:{semesterId:'1',enabledAt:BASE},
+      companionPairing:{token:'tok'},
+      syncSchedulerHandover:{version:1,owner:'companion'},
+    },
+    now:BASE+INTERVAL_MS,
+  });
+  assert.equal(await handedOver.autoSync.tick(),false);
+  assert.equal(handedOver.writes.length,0);
+  assert.deepEqual(handedOver.synced,[]);
+
+  // Legacy numeric attempt suppresses only schedules without a generation.
+  const legacyNoGen=createHarness({
+    data:{
+      autoCatalogSync:{semesterId:'1',enabledAt:BASE},
+      companionPairing:{token:'tok'},
+      autoCatalogAttempt:BASE+INTERVAL_MS,
+    },
+    now:BASE+INTERVAL_MS+1000,
+  });
+  assert.equal(await legacyNoGen.autoSync.tick(),false);
+  assert.deepEqual(legacyNoGen.synced,[]);
+
+  const legacyWithGen=createHarness({
+    data:{
+      autoCatalogSync:{semesterId:'1',enabledAt:BASE,generation:1},
+      companionPairing:{token:'tok'},
+      autoCatalogAttempt:BASE+INTERVAL_MS,
+    },
+    now:BASE+INTERVAL_MS,
+  });
+  assert.equal(await legacyWithGen.autoSync.tick(),true);
+  assert.deepEqual(legacyWithGen.synced,['1']);
+
+  // Switching activeSource from NYU to demo in the final snapshot (single storage.get)
+  // prevents dispatch without introducing a trailing async getSource() window.
+  let getCount=0;
+  const switchedStore={activeSource:'nyu',autoCatalogSync:{semesterId:'1',enabledAt:BASE},companionPairing:{token:'tok'}};
+  const switchedSynced=[];
+  const switchedDuringFinalRead=createAutoSync({
+    storage:{
+      get:async(keys)=>{
+        if(++getCount===3) switchedStore.activeSource='demo';
+        return Object.fromEntries(keys.map(k=>[k,switchedStore[k]]));
+      },
+      set:async(values)=>Object.assign(switchedStore,values),
+    },
+    busy:()=>false,
+    sync:async(id)=>{switchedSynced.push(id);},
+    now:()=>BASE+INTERVAL_MS,
+  });
+  assert.equal(await switchedDuringFinalRead.tick(),false);
+  assert.deepEqual(switchedSynced,[]);
 });

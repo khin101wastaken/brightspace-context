@@ -27,6 +27,9 @@ export const claimRequest=(token,fetcher=fetch,{catalogSync=false,courseActivity
 export const finishRequest=(value,token,fetcher=fetch,{provider='nyu'}={})=>request('/v1/requests/finish',{token,provider,method:'POST',body:JSON.stringify(value),headers:{'Content-Type':'application/json'}},fetcher);
 export const progressRequest=(value,token,fetcher=fetch,{provider='nyu'}={})=>request('/v1/requests/progress',{token,provider,method:'POST',body:JSON.stringify(value),headers:{'Content-Type':'application/json'}},fetcher);
 export const retryLoginRequests=(token,fetcher=fetch,{provider='nyu'}={})=>request('/v1/requests/retry-login',{token,provider,method:'POST'},fetcher);
+export const handoverSyncSchedule=(payload,token,fetcher=fetch)=>request('/v1/sync-schedule/handover',{token,method:'POST',body:JSON.stringify(payload),headers:{'Content-Type':'application/json'},timeoutMs:5000,redirect:'error'},fetcher);
+export const getCompanionSyncSchedule=(token,fetcher=fetch)=>request('/v1/sync-schedule',{token,method:'GET',timeoutMs:5000,redirect:'error'},fetcher);
+export const setCompanionSyncSchedule=(semesterId,token,fetcher=fetch)=>request('/v1/sync-schedule',{token,method:'POST',body:JSON.stringify({semesterId}),headers:{'Content-Type':'application/json'},timeoutMs:5000,redirect:'error'},fetcher);
 
 export function documentMetadata(catalog,key) {
   const entry=catalog?.entries.find(e=>e.key===key),file=downloadableFile(entry,{provider:catalog?.provider??'nyu'});
@@ -162,4 +165,72 @@ export function createChromeRetrievalControl(apply,Socket=WebSocket) {
     };
   }
   return {connect,close};
+}
+
+export function createRetrievalController({storage,getSettings,workers={},setStatus=async()=>{},reportRetrieval=()=>{}}={}) {
+  let settingChange=Promise.resolve();
+  let refreshGen=0;
+
+  function stopWorkers() {
+    refreshGen+=1;
+    for(const worker of Object.values(workers)) worker.stop();
+  }
+
+  function refresh() {
+    const workerList=Object.values(workers);
+    if(!workerList.length) return Promise.resolve();
+    const gen=++refreshGen;
+    for(const worker of workerList) worker.stop();
+    void reportRetrieval();
+    return (async()=>{
+      const settings=await getSettings();
+      if(gen!==refreshGen) return;
+      if(settings.enabled && settings.token) {
+        await Promise.all(workerList.map(worker=>worker.connect()));
+      } else {
+        const message=settings.enabled?'Pair the companion to enable retrieval.':'Automatic retrieval paused.';
+        await Promise.all(['nyu','demo'].map(provider=>gen===refreshGen?setStatus(provider,{state:'paused',message}):undefined));
+      }
+    })().catch(()=>{});
+  }
+
+  function setRetrieval(enabled,token,isCurrent=()=>true) {
+    const change=settingChange.then(async()=>{
+      if(typeof enabled!=='boolean') throw new Error('Invalid retrieval setting.');
+      if(token && ((await getSettings()).token!==token || !isCurrent())) throw new Error('Pairing changed.');
+      let writeSucceeded=false;
+      try {
+        await storage.set({automaticRetrieval:enabled});
+        writeSucceeded=true;
+        const stored=await storage.get('automaticRetrieval');
+        if(stored.automaticRetrieval!==enabled) {
+          writeSucceeded=false;
+          throw new Error('Could not verify retrieval setting.');
+        }
+        if(token && ((await getSettings()).token!==token || !isCurrent()))
+          throw new Error('Pairing changed.');
+      } catch(error) {
+        // Reconcile runtime workers whenever the write succeeded and a later check rejected.
+        if(writeSucceeded) void refresh();
+        throw error;
+      }
+      // Pause stops workers synchronously; resume starts reconnect without
+      // delaying confirmation of verified Chrome storage.
+      void refresh();
+      return enabled;
+    });
+    settingChange=change.catch(()=>{});
+    return change;
+  }
+
+  function runPairingChange(fn) {
+    const task=settingChange.then(async()=>{
+      stopWorkers();
+      return fn();
+    });
+    settingChange=task.catch(()=>{});
+    return task;
+  }
+
+  return {setRetrieval,refresh,stopWorkers,runPairingChange};
 }

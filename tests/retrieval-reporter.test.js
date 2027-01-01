@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { COMPANION_URL, companionStatus, createRetrievalReporter, createChromeRetrievalControl } from '../extension/companion-client.js';
+
+const execFileAsync = promisify(execFile);
 
 const deferred = () => {
   let resolve;
@@ -130,4 +134,277 @@ test('serializes reads and coalesces overlapping calls into one trailing read', 
   fetches[2].resolve(Response.json({ ok: true }));
   await p4;
   assert.deepEqual(events, ['read:0', 'fetch:0:true', 'read:1', 'fetch:1:false', 'read:2', 'fetch:2:true']);
+});
+
+test('H13: background confirms verified resume promptly during a slow 5s worker reconnect', { timeout: 15000 }, async () => {
+  const bgUrl = new URL('../extension/background.js', import.meta.url).href;
+  const ctrlUrl = new URL('../companion/retrieval-control.js', import.meta.url).href;
+  const script = `
+    import assert from 'node:assert/strict';
+    import { createRetrievalControl } from ${JSON.stringify(ctrlUrl)};
+
+    const makeArea = () => {
+      const store = new Map();
+      return {
+        store,
+        async get(keys) {
+          if (keys == null) return Object.fromEntries(store);
+          const names = typeof keys === 'string' ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys);
+          return Object.fromEntries(names.filter(k => store.has(k)).map(k => [k, structuredClone(store.get(k))]));
+        },
+        async set(values) {
+          for (const [k, v] of Object.entries(values)) store.set(k, structuredClone(v));
+        },
+        async remove(keys) {
+          for (const k of Array.isArray(keys) ? keys : [keys]) store.delete(k);
+        },
+        setAccessLevel: async () => {},
+      };
+    };
+
+    const local = makeArea();
+    const session = makeArea();
+    const token = 'a'.repeat(64);
+    const credential = 'synthetic-credential';
+    const storageKey = Buffer.alloc(32, 7).toString('base64');
+    await local.set({ companionPairing: { credential }, automaticRetrieval: false });
+    await session.set({ vaultSession: { token, storageKey, credential } });
+
+    const listeners = { alarm: [], startup: [], installed: [], message: [], changed: [], downloads: [] };
+    globalThis.chrome = {
+      storage: {
+        local,
+        session,
+        onChanged: { addListener: fn => listeners.changed.push(fn) },
+      },
+      alarms: {
+        create: async () => {},
+        onAlarm: { addListener: fn => listeners.alarm.push(fn) },
+      },
+      runtime: {
+        id: 'abcdefghijklmnopabcdefghijklmnop',
+        getURL: p => 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/' + p,
+        onStartup: { addListener: fn => listeners.startup.push(fn) },
+        onInstalled: { addListener: fn => listeners.installed.push(fn) },
+        onMessage: { addListener: fn => listeners.message.push(fn) },
+      },
+      downloads: {
+        onChanged: { addListener: fn => listeners.downloads.push(fn) },
+      },
+    };
+
+    const serverControl = createRetrievalControl({ timeoutMs: 3500 });
+    let controlWs = null;
+    const releaseSlowConnects = [];
+    let statusCalls = 0;
+    const workerSockets = [];
+
+    class FakeSocket {
+      readyState = 1;
+      constructor(url) {
+        this.url = url;
+        if (url.endsWith('/v1/retrieval-control')) {
+          controlWs = this;
+          this.serverSide = {
+            readyState: 1,
+            send: (raw, cb) => {
+              const msg = JSON.parse(raw);
+              queueMicrotask(() => this.onmessage?.({ data: JSON.stringify(msg) }));
+              cb?.(null);
+            },
+          };
+          queueMicrotask(() => {
+            this.onopen?.();
+            this.onmessage?.({ data: JSON.stringify({ type: 'ready' }) });
+            serverControl.attach(this.serverSide);
+          });
+        } else {
+          workerSockets.push(this);
+          queueMicrotask(() => {
+            this.onopen?.();
+            this.onmessage?.({ data: JSON.stringify({ type: 'ready' }) });
+          });
+        }
+      }
+      send(raw) {
+        const msg = JSON.parse(raw);
+        if (this.url.endsWith('/v1/retrieval-control') && msg.type === 'retrieval-result') {
+          serverControl.confirm(this.serverSide, msg);
+        }
+      }
+      close() { this.readyState = 3; }
+    }
+
+    globalThis.WebSocket = FakeSocket;
+    globalThis.fetch = async (url, init) => {
+      const path = new URL(url).pathname;
+      if (path === '/v1/retrieval-state') {
+        return Response.json({ ok: true, control: true });
+      }
+      if (path === '/v1/sync-schedule/handover') {
+        return Response.json({ error: 'Not found.' }, { status: 404 });
+      }
+      if (path === '/v1/status' || path === '/demo-api/v1/status') {
+        statusCalls += 1;
+        await new Promise(resolve => {
+          const timer = setTimeout(resolve, 5000);
+          releaseSlowConnects.push(() => { clearTimeout(timer); resolve(); });
+        });
+        return Response.json({ ok: true, capabilities: [] });
+      }
+      if (path === '/v1/requests/claim' || path === '/demo-api/v1/requests/claim') {
+        return Response.json({ job: null });
+      }
+      return Response.json({ error: 'Unexpected ' + path }, { status: 404 });
+    };
+
+    await import(${JSON.stringify(bgUrl)});
+    const waitControl = Date.now() + 2000;
+    while (!controlWs?.serverSide && Date.now() < waitControl) {
+      await new Promise(r => setTimeout(r, 10));
+    }
+    assert.ok(controlWs?.serverSide, 'control socket should attach');
+
+    const started = Date.now();
+    const confirmed = await serverControl.request(true);
+    const elapsed = Date.now() - started;
+    const storedAfterResume = (await local.get('automaticRetrieval')).automaticRetrieval;
+    assert.equal(storedAfterResume, true, 'storage should persist resume');
+    assert.equal(confirmed, true, 'resume must confirm verified storage before 3.5s timeout despite 5s connect delay');
+    assert.ok(elapsed < 2000, 'resume confirmation should be fast, got ' + elapsed + 'ms');
+
+    // Rapid pause, resume, pause must leave workers stopped with no stale socket opened.
+    const pausedConfirmed = await serverControl.request(false);
+    assert.equal(pausedConfirmed, false);
+    assert.equal(await serverControl.request(true), true);
+    assert.equal(await serverControl.request(false), false);
+    assert.equal((await local.get('automaticRetrieval')).automaticRetrieval, false);
+    while (releaseSlowConnects.length) releaseSlowConnects.pop()();
+    await new Promise(r => setTimeout(r, 50));
+    assert.equal(workerSockets.length, 0, 'stale slow reconnect must not open a worker socket after pause');
+  `;
+  await execFileAsync(process.execPath, ['--input-type=module', '-e', script], {
+    timeout: 12000,
+    windowsHide: true,
+  });
+});
+
+test('H13: createRetrievalController rejects failed persistence and pairing change without false confirmation', async () => {
+  const { createRetrievalController } = await import('../extension/companion-client.js');
+  const store = { automaticRetrieval: true };
+  let token = 'tok-1';
+  let current = true;
+  let failSet = false;
+  let verifyWrong = false;
+  let connects = 0;
+  let stops = 0;
+  const controller = createRetrievalController({
+    storage: {
+      set: async (v) => { if (failSet) throw new Error('disk full'); Object.assign(store, v); },
+      get: async (k) => ({ [k]: verifyWrong ? !store[k] : store[k] }),
+    },
+    getSettings: async () => ({ token, enabled: store.automaticRetrieval }),
+    workers: { nyu: { connect: async () => { connects += 1; }, stop: () => { stops += 1; } } },
+  });
+
+  failSet = true;
+  await assert.rejects(() => controller.setRetrieval(false, 'tok-1', () => current), /disk full/);
+  assert.equal(stops, 0);
+
+  failSet = false;
+  verifyWrong = true;
+  await assert.rejects(() => controller.setRetrieval(false, 'tok-1', () => current), /Could not verify/);
+  assert.equal(stops, 0);
+
+  verifyWrong = false;
+  token = 'tok-2';
+  await assert.rejects(() => controller.setRetrieval(false, 'tok-1', () => current), /Pairing changed/);
+  assert.equal(stops, 0);
+
+  token = 'tok-1';
+  current = false;
+  await assert.rejects(() => controller.setRetrieval(false, 'tok-1', () => current), /Pairing changed/);
+  assert.equal(stops, 0);
+
+  current = true;
+  assert.equal(await controller.setRetrieval(false, 'tok-1', () => current), false);
+  assert.equal(stops, 1);
+  assert.equal(connects, 0);
+
+  // If the control socket closes after storage verification succeeds, workers must still stop.
+  let checks = 0;
+  const flipOnSecondCheck = () => ++checks < 2;
+  await assert.rejects(() => controller.setRetrieval(false, 'tok-1', flipOnSecondCheck), /Pairing changed/);
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(stops, 2);
+  assert.equal(connects, 0);
+
+  // If the post-verification getSettings() rejects, workers must still stop.
+  let settingsReads = 0;
+  const controllerReject = createRetrievalController({
+    storage: { set: async (v) => Object.assign(store, v), get: async (k) => ({ [k]: store[k] }) },
+    getSettings: async () => {
+      if (++settingsReads === 2) throw new Error('settings read failed');
+      return { token: 'tok-1', enabled: store.automaticRetrieval };
+    },
+    workers: { nyu: { connect: async () => { connects++; }, stop: () => { stops++; } } },
+  });
+  await assert.rejects(() => controllerReject.setRetrieval(false, 'tok-1', () => true), /settings read failed/);
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(stops, 3);
+  assert.equal(connects, 0);
+
+  // If the post-write storage.get() verification read rejects, workers must still stop.
+  const controllerVerifyReject = createRetrievalController({
+    storage: {
+      set: async (v) => Object.assign(store, v),
+      get: async () => { throw new Error('storage read failed'); },
+    },
+    getSettings: async () => ({ token: 'tok-1', enabled: store.automaticRetrieval }),
+    workers: { nyu: { connect: async () => { connects++; }, stop: () => { stops++; } } },
+  });
+  await assert.rejects(() => controllerVerifyReject.setRetrieval(false, 'tok-1', () => true), /storage read failed/);
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(stops, 4);
+  assert.equal(connects, 0);
+
+  // Pairing disconnect serialized through runPairingChange waits for in-flight write, stops workers,
+  // and blocks any subsequent stale setting write without persisting or refreshing.
+  let releaseWrite;
+  let disconnectRan = false;
+  let workerRunning = false;
+  const events = [];
+  const controller2 = createRetrievalController({
+    storage: {
+      set: async (v) => {
+        if (v.automaticRetrieval === true) await new Promise((r) => { releaseWrite = r; });
+        Object.assign(store, v);
+      },
+      get: async (k) => ({ [k]: store[k] }),
+    },
+    getSettings: async () => ({ token, enabled: store.automaticRetrieval }),
+    workers: {
+      nyu: {
+        connect: async () => { workerRunning = true; events.push('connect'); },
+        stop: () => { workerRunning = false; events.push('stop'); },
+      },
+    },
+  });
+  const pendingResume = controller2.setRetrieval(true, 'tok-1', () => true);
+  while (!releaseWrite) await new Promise((r) => setTimeout(r, 5));
+  const pendingDisconnect = controller2.runPairingChange(async () => {
+    disconnectRan = true;
+    events.push('disconnect');
+    token = null;
+  });
+  const queuedStale = controller2.setRetrieval(true, 'tok-1', () => true);
+  assert.equal(disconnectRan, false);
+  releaseWrite();
+  assert.equal(await pendingResume, true);
+  await pendingDisconnect;
+  assert.equal(disconnectRan, true);
+  await assert.rejects(() => queuedStale, /Pairing changed/);
+  assert.equal(workerRunning, false);
+  assert.ok(events.lastIndexOf('stop') > events.lastIndexOf('connect'));
+  assert.equal(events.filter((e) => e === 'connect').length <= 1, true);
 });

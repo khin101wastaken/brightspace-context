@@ -2,6 +2,9 @@ const MAX_BODY_BYTES = 262144;
 const TOKEN_RE = /^[0-9a-f]{64}$/;
 const VERSION_RE = /^\d{1,5}(?:\.\d{1,5}){2,3}$/;
 const UPDATE_VERSION_RE = /^\d{1,9}(?:\.\d{1,9}){2,3}$/;
+const SEMESTER_ID_RE = /^\d{1,64}$/;
+const SYNC_OWNERS = new Set(['companion', 'chrome', 'unsupported']);
+const MAX_SYNC_SEMESTERS = 200;
 const UPDATE_STATUSES = new Set([
   'up_to_date',
   'update_available',
@@ -112,6 +115,53 @@ function parseAnalytics(value) {
   return { configured: value.configured, enabled: value.enabled };
 }
 
+function parseSyncSchedule(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  if (!hasOwn(value, 'owner') || !SYNC_OWNERS.has(value.owner)) return null;
+  if (!hasOwn(value, 'handedOver') || typeof value.handedOver !== 'boolean') return null;
+  if (!hasOwn(value, 'unsupported') || typeof value.unsupported !== 'boolean') return null;
+  const consistent =
+    (value.owner === 'companion' && value.handedOver && !value.unsupported) ||
+    (value.owner === 'chrome' && !value.handedOver && !value.unsupported) ||
+    (value.owner === 'unsupported' && !value.handedOver && value.unsupported);
+  if (!consistent) return null;
+  const semesterId =
+    value.semesterId === null || (typeof value.semesterId === 'string' && SEMESTER_ID_RE.test(value.semesterId))
+      ? value.semesterId
+      : undefined;
+  if (semesterId === undefined) return null;
+  const enabledAt =
+    value.enabledAt === null || (typeof value.enabledAt === 'number' && Number.isFinite(value.enabledAt) && value.enabledAt > 0)
+      ? value.enabledAt
+      : null;
+  const lastAttemptAt =
+    value.lastAttemptAt === null || (typeof value.lastAttemptAt === 'number' && Number.isFinite(value.lastAttemptAt))
+      ? value.lastAttemptAt
+      : null;
+  const semesters = [];
+  if (Array.isArray(value.semesters)) {
+    const seen = new Set();
+    for (const entry of value.semesters) {
+      if (semesters.length >= MAX_SYNC_SEMESTERS) break;
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      if (typeof entry.semesterId !== 'string' || !SEMESTER_ID_RE.test(entry.semesterId) || seen.has(entry.semesterId)) continue;
+      const title = cleanMessage(entry.title).slice(0, 200);
+      if (!title) continue;
+      seen.add(entry.semesterId);
+      semesters.push({ semesterId: entry.semesterId, title });
+    }
+  }
+  return {
+    owner: value.owner,
+    handedOver: value.handedOver,
+    semesterId,
+    enabledAt,
+    lastAttemptAt,
+    unsupported: value.unsupported,
+    semesters,
+  };
+}
+
 function cleanMessage(value) {
   if (typeof value !== 'string') return '';
   return value.replace(CONTROL_CHAR_RE, ' ').trim().slice(0, 300);
@@ -168,7 +218,28 @@ export async function readControls(port, token, fetcher = globalThis.fetch, prov
     hasOwn(data, 'allowTemporaryExports') && typeof data.allowTemporaryExports === 'boolean'
       ? data.allowTemporaryExports
       : null;
-  return { analytics, allowTemporaryExports };
+  const syncSchedule = hasOwn(data, 'syncSchedule') ? parseSyncSchedule(data.syncSchedule) : null;
+  return { analytics, allowTemporaryExports, syncSchedule };
+}
+
+export async function changeSyncSchedule(port, token, semesterId, fetcher = globalThis.fetch) {
+  if (semesterId !== null && (typeof semesterId !== 'string' || !SEMESTER_ID_RE.test(semesterId))) return null;
+  const raw = await rawManagementRequest(port, token, fetcher, {
+    method: 'POST',
+    path: '/manage/api/sync-schedule',
+    body: { semesterId },
+    timeoutMs: 4200,
+  });
+  if (raw.error) return null;
+  const data = parseJsonObject(raw.bytes);
+  const syncSchedule = data && hasOwn(data, 'syncSchedule') ? parseSyncSchedule(data.syncSchedule) : null;
+  return syncSchedule &&
+    syncSchedule.owner === 'companion' &&
+    syncSchedule.handedOver === true &&
+    syncSchedule.unsupported === false &&
+    syncSchedule.semesterId === semesterId
+    ? syncSchedule
+    : null;
 }
 
 export async function changeAnalytics(port, token, enabled, fetcher = globalThis.fetch) {

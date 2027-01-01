@@ -15,6 +15,7 @@ import {
   readControls,
   changeAnalytics,
   changeExports,
+  changeSyncSchedule,
   requestUpdateCheck,
 } from './status.mjs';
 import { projectCatalog } from './catalog-view.mjs';
@@ -199,6 +200,17 @@ async function serve(slot) {
               channel: 'controls',
               id,
               value: typeof allowTemporaryExports === 'boolean' ? { allowTemporaryExports } : null,
+            });
+          }
+          return;
+        }
+        if (action === 'sync-schedule-change') {
+          const syncSchedule = await changeSyncSchedule(port, token, message.semesterId);
+          if (!closing && process.connected) {
+            process.send({
+              channel: 'controls',
+              id,
+              value: syncSchedule ? { syncSchedule } : null,
             });
           }
           return;

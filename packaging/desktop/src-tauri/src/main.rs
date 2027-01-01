@@ -97,7 +97,7 @@ fn main() -> std::process::ExitCode {
         .invoke_handler(tauri::generate_handler![
             status::app_mode, status::companion_status, status::demo_catalog, status::demo_registration,
             status::demo_retrieval, status::retrieval_state, status::controls_state,
-            status::set_analytics, status::set_exports, status::check_update,
+            status::set_analytics, status::set_exports, status::set_sync_schedule, status::check_update,
             status::startup_state, status::set_startup, status::open_setup_guide,
             lifecycle::background_state, lifecycle::set_background, lifecycle::quit_preview
         ])

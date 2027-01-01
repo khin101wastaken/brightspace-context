@@ -5,6 +5,7 @@ import {
   readControls,
   changeAnalytics,
   changeExports,
+  changeSyncSchedule,
   requestUpdateCheck,
 } from '../packaging/desktop/status.mjs';
 import { createControlsReader } from '../packaging/desktop/controls-reader.mjs';
@@ -27,16 +28,111 @@ test('status controls helpers validate schemas, strip secrets, and handle older 
   assert.deepEqual(older, {
     analytics: { configured: true, enabled: false },
     allowTemporaryExports: null,
+    syncSchedule: null,
   });
   assert.equal(JSON.stringify(older).includes('secretcode'), false);
 
   const current = await readControls(PORT, TOKEN, async () =>
-    response({ version: '0.10.1.8', connectionState: 'connected', connected: true, analytics: { configured: false, enabled: false }, allowTemporaryExports: true }),
+    response({
+      version: '0.10.1.8',
+      connectionState: 'connected',
+      connected: true,
+      analytics: { configured: false, enabled: false },
+      allowTemporaryExports: true,
+      syncSchedule: {
+        owner: 'companion',
+        handedOver: true,
+        semesterId: '202609',
+        enabledAt: 1000,
+        lastAttemptAt: null,
+        unsupported: false,
+        semesters: [{ semesterId: '202609', title: 'Fall\n2026' }, { semesterId: 'bad', title: 'Skip' }],
+      },
+    }),
   );
   assert.deepEqual(current, {
     analytics: { configured: false, enabled: false },
     allowTemporaryExports: true,
+    syncSchedule: {
+      owner: 'companion',
+      handedOver: true,
+      semesterId: '202609',
+      enabledAt: 1000,
+      lastAttemptAt: null,
+      unsupported: false,
+      semesters: [{ semesterId: '202609', title: 'Fall 2026' }],
+    },
   });
+
+  const updatedSchedule = await changeSyncSchedule(PORT, TOKEN, '202609', async (url, init) => {
+    assert.equal(url, `http://127.0.0.1:${PORT}/manage/api/sync-schedule`);
+    assert.equal(init.body, '{"semesterId":"202609"}');
+    return response({
+      syncSchedule: {
+        owner: 'companion',
+        handedOver: true,
+        semesterId: '202609',
+        enabledAt: 1000,
+        lastAttemptAt: null,
+        unsupported: false,
+        semesters: [],
+      },
+    });
+  });
+  assert.equal(updatedSchedule.semesterId, '202609');
+  assert.equal(await changeSyncSchedule(PORT, TOKEN, 'not-digits', async () => { throw new Error('no fetch'); }), null);
+  assert.equal(
+    await changeSyncSchedule(PORT, TOKEN, null, async () =>
+      response({
+        syncSchedule: {
+          owner: 'companion',
+          handedOver: true,
+          semesterId: '202609',
+          enabledAt: 1000,
+          lastAttemptAt: null,
+          unsupported: false,
+          semesters: [],
+        },
+      }),
+    ),
+    null,
+  );
+  // Reject inconsistent owner/handedOver/unsupported combinations on read and write acks.
+  assert.equal(
+    await changeSyncSchedule(PORT, TOKEN, '202609', async () =>
+      response({
+        syncSchedule: {
+          owner: 'chrome',
+          handedOver: false,
+          semesterId: '202609',
+          enabledAt: 1000,
+          lastAttemptAt: null,
+          unsupported: false,
+          semesters: [],
+        },
+      }),
+    ),
+    null,
+  );
+  assert.equal(
+    (await readControls(PORT, TOKEN, async () =>
+      response({
+        version: '0.10.1.8',
+        connectionState: 'connected',
+        connected: true,
+        syncSchedule: {
+          owner: 'companion',
+          handedOver: false,
+          semesterId: '202609',
+          enabledAt: 1000,
+          lastAttemptAt: null,
+          unsupported: true,
+          semesters: [],
+        },
+      }),
+    )).syncSchedule,
+    null,
+  );
 
   assert.deepEqual(
     await changeAnalytics(PORT, TOKEN, true, async (url, init) => {
@@ -134,4 +230,26 @@ test('createControlsReader isolates channel, enforces single pending op, and rec
   child.emit('message', { channel: 'controls', id: 1, enabled: true, value: null });
   child.emit('message', { id: 1, enabled: false });
   assert.equal(await rp, false);
+
+  // Sync schedule IPC rejects invalid semester IDs and sends valid updates on the controls channel.
+  assert.equal(await reader.setSyncSchedule('bad-id'), null);
+  const sp = reader.setSyncSchedule('202609');
+  assert.equal(sent.at(-1).action, 'sync-schedule-change');
+  assert.equal(sent.at(-1).semesterId, '202609');
+  child.emit('message', {
+    channel: 'controls',
+    id: sent.at(-1).id,
+    value: {
+      syncSchedule: {
+        owner: 'companion',
+        handedOver: true,
+        semesterId: '202609',
+        enabledAt: 1000,
+        lastAttemptAt: null,
+        unsupported: false,
+        semesters: [],
+      },
+    },
+  });
+  assert.equal((await sp).syncSchedule.semesterId, '202609');
 });

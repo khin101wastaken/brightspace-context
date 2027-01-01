@@ -79,4 +79,19 @@ test('automatic sync offers discovered semesters and explains missing prerequisi
   assert.match(hint.textContent,/Start the companion/);
   assert.equal(select.value,'123');
   assert.equal(select.options[0].value,'');
+
+  renderAutoSyncPicker(select,hint,terms,{...paired,companionSchedule:{status:'loading'}});
+  assert.equal(select.disabled,true);
+  assert.match(hint.textContent,/Checking automatic sync/);
+  renderAutoSyncPicker(select,hint,terms,{...paired,companionSchedule:{status:'unknown'}});
+  assert.equal(select.disabled,true);
+  renderAutoSyncPicker(select,hint,terms,{...paired,companionSchedule:{status:'unsupported',unsupported:true}});
+  assert.equal(select.disabled,true);
+  renderAutoSyncPicker(select,hint,terms,{...paired,companionSchedule:{status:'chrome',allowChromeSchedule:false}});
+  assert.equal(select.disabled,true);
+  renderAutoSyncPicker(select,hint,terms,{...paired,companionSchedule:{status:'companion',handedOver:true,semesterId:'123'}});
+  assert.equal(select.disabled,false);
+  assert.equal(select.value,'123');
+  renderAutoSyncPicker(select,hint,terms,{...paired,companionSchedule:{status:'chrome',allowChromeSchedule:true}});
+  assert.equal(select.disabled,false);
 });

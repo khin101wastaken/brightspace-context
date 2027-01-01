@@ -122,6 +122,10 @@ export async function openSession(slot, onDemo, profile, port = 0, legacy) {
       typeof enabled === 'boolean' ? owned.controls.setAnalytics(enabled) : null,
     changeExports: (enabled) =>
       typeof enabled === 'boolean' ? owned.controls.setExports(enabled) : null,
+    changeSyncSchedule: (semesterId) =>
+      semesterId === null || (typeof semesterId === 'string' && /^\d{1,64}$/.test(semesterId))
+        ? owned.controls.setSyncSchedule(semesterId)
+        : null,
     checkUpdate: () => owned.controls.checkUpdate(),
   });
 }

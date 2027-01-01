@@ -65,13 +65,18 @@ test('targeted scoped reads do not decrypt course catalogs, including after rest
  assert.equal(decryptions.includes('browser-state:demo:course:1'),false);
 });
 
-test('scheduled semester stays encrypted, isolated from demo and removable',async()=>{
+test('scheduled semester and attempt stay encrypted, isolated from demo and removable',async()=>{
  const h=storageHarness();await h.view.pair(result);
  const schedule={semesterId:'1234567',enabledAt:123};
- await h.view.set({autoCatalogSync:schedule});
+ const attempt={semesterId:'1234567',enabledAt:123,at:456};
+ await h.view.set({autoCatalogSync:schedule,autoCatalogAttempt:attempt});
  assert.equal(h.local.autoCatalogSync.encryptedStorage,1);
+ assert.equal(h.local.autoCatalogAttempt.encryptedStorage,1);
  assert.deepEqual((await h.view.get('autoCatalogSync')).autoCatalogSync,schedule);
+ assert.deepEqual((await h.view.get('autoCatalogAttempt')).autoCatalogAttempt,attempt);
  assert.equal((await sourceStorage(h.view,'demo').get('autoCatalogSync')).autoCatalogSync,undefined);
- await h.view.remove('autoCatalogSync');
+ assert.equal((await sourceStorage(h.view,'demo').get('autoCatalogAttempt')).autoCatalogAttempt,undefined);
+ await h.view.remove(['autoCatalogSync','autoCatalogAttempt']);
  assert.equal((await h.view.get('autoCatalogSync')).autoCatalogSync,undefined);
+ assert.equal((await h.view.get('autoCatalogAttempt')).autoCatalogAttempt,undefined);
 });

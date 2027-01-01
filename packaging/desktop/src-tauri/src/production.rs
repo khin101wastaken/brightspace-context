@@ -39,9 +39,30 @@ pub struct AnalyticsState {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SyncSemester {
+    pub semester_id: String,
+    pub title: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SyncScheduleState {
+    pub owner: String,
+    pub handed_over: bool,
+    pub semester_id: Option<String>,
+    pub enabled_at: Option<f64>,
+    pub last_attempt_at: Option<f64>,
+    pub unsupported: bool,
+    #[serde(default)]
+    pub semesters: Vec<SyncSemester>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ControlsState {
     pub analytics: Option<AnalyticsState>,
     pub allow_temporary_exports: Option<bool>,
+    pub sync_schedule: Option<SyncScheduleState>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -386,6 +407,71 @@ pub fn parse_retrieval_reply(body: &[u8], requested: bool) -> Result<bool, &'sta
     Ok(enabled)
 }
 
+fn is_valid_semester_id(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 64 && value.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn parse_sync_schedule_obj(value: &serde_json::Value) -> Option<SyncScheduleState> {
+    let obj = value.as_object()?;
+    let owner = obj.get("owner")?.as_str()?;
+    if !matches!(owner, "companion" | "chrome" | "unsupported") {
+        return None;
+    }
+    let handed_over = obj.get("handedOver")?.as_bool()?;
+    let unsupported = obj.get("unsupported")?.as_bool()?;
+    let consistent = (owner == "companion" && handed_over && !unsupported)
+        || (owner == "chrome" && !handed_over && !unsupported)
+        || (owner == "unsupported" && !handed_over && unsupported);
+    if !consistent {
+        return None;
+    }
+    let semester_id = match obj.get("semesterId")? {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(s) if is_valid_semester_id(s) => Some(s.clone()),
+        _ => return None,
+    };
+    let enabled_at = obj
+        .get("enabledAt")
+        .and_then(serde_json::Value::as_f64)
+        .filter(|n| n.is_finite() && *n > 0.0);
+    let last_attempt_at = obj
+        .get("lastAttemptAt")
+        .and_then(serde_json::Value::as_f64)
+        .filter(|n| n.is_finite());
+    let mut semesters = Vec::new();
+    if let Some(arr) = obj.get("semesters").and_then(serde_json::Value::as_array) {
+        let mut seen = std::collections::HashSet::new();
+        for entry in arr {
+            if semesters.len() >= 200 {
+                break;
+            }
+            let Some(item) = entry.as_object() else { continue };
+            let Some(id) = item.get("semesterId").and_then(serde_json::Value::as_str) else { continue };
+            let Some(raw_title) = item.get("title").and_then(serde_json::Value::as_str) else { continue };
+            if !is_valid_semester_id(id) || !seen.insert(id.to_string()) {
+                continue;
+            }
+            let title: String = clean_message(raw_title).chars().take(200).collect();
+            if title.is_empty() {
+                continue;
+            }
+            semesters.push(SyncSemester {
+                semester_id: id.to_string(),
+                title,
+            });
+        }
+    }
+    Some(SyncScheduleState {
+        owner: owner.to_string(),
+        handed_over,
+        semester_id,
+        enabled_at,
+        last_attempt_at,
+        unsupported,
+        semesters,
+    })
+}
+
 pub fn parse_controls_json(body: &[u8]) -> Result<ControlsState, &'static str> {
     let val: serde_json::Value = serde_json::from_slice(body).map_err(|_| "invalid")?;
     let obj = val.as_object().ok_or("invalid")?;
@@ -393,9 +479,11 @@ pub fn parse_controls_json(body: &[u8]) -> Result<ControlsState, &'static str> {
     let allow_temporary_exports = obj
         .get("allowTemporaryExports")
         .and_then(serde_json::Value::as_bool);
+    let sync_schedule = obj.get("syncSchedule").and_then(parse_sync_schedule_obj);
     Ok(ControlsState {
         analytics,
         allow_temporary_exports,
+        sync_schedule,
     })
 }
 
@@ -412,6 +500,7 @@ pub fn parse_analytics_reply(body: &[u8], requested: bool) -> Result<ControlsSta
     Ok(ControlsState {
         analytics: Some(analytics),
         allow_temporary_exports: None,
+        sync_schedule: None,
     })
 }
 
@@ -428,6 +517,31 @@ pub fn parse_exports_reply(body: &[u8], requested: bool) -> Result<ControlsState
     Ok(ControlsState {
         analytics: None,
         allow_temporary_exports: Some(enabled),
+        sync_schedule: None,
+    })
+}
+
+pub fn parse_sync_schedule_reply(
+    body: &[u8],
+    requested: Option<&str>,
+) -> Result<ControlsState, &'static str> {
+    let val: serde_json::Value = serde_json::from_slice(body).map_err(|_| "invalid")?;
+    let sync_schedule = val
+        .as_object()
+        .and_then(|o| o.get("syncSchedule"))
+        .and_then(parse_sync_schedule_obj)
+        .ok_or("invalid")?;
+    if sync_schedule.owner != "companion"
+        || !sync_schedule.handed_over
+        || sync_schedule.unsupported
+        || sync_schedule.semester_id.as_deref() != requested
+    {
+        return Err("unavailable");
+    }
+    Ok(ControlsState {
+        analytics: None,
+        allow_temporary_exports: None,
+        sync_schedule: Some(sync_schedule),
     })
 }
 
@@ -956,6 +1070,16 @@ pub mod win32 {
             parse_exports_reply(&body, enabled)
         }
 
+        pub fn set_sync_schedule(&self, semester_id: Option<&str>) -> Result<ControlsState, &'static str> {
+            let req = match semester_id {
+                None => r#"{"semesterId":null}"#.to_string(),
+                Some(id) if is_valid_semester_id(id) => format!(r#"{{"semesterId":"{id}"}}"#),
+                Some(_) => return Err("invalid"),
+            };
+            let body = self.send_json("POST", "/manage/api/sync-schedule", Some(&req), Duration::from_millis(4500))?;
+            parse_sync_schedule_reply(&body, semester_id)
+        }
+
         pub fn check_update(&self) -> Result<UpdateCheckResult, &'static str> {
             let body = self.send_json("POST", "/manage/api/check-update", Some("{}"), Duration::from_millis(9500))?;
             parse_update_json(&body)
@@ -1112,8 +1236,16 @@ mod tests {
             Ok(ControlsState {
                 analytics: Some(AnalyticsState { configured: true, enabled: false }),
                 allow_temporary_exports: Some(false),
+                sync_schedule: None,
             })
         );
+        let sched = br#"{"syncSchedule":{"owner":"companion","handedOver":true,"semesterId":"123","enabledAt":1000,"lastAttemptAt":null,"unsupported":false,"semesters":[{"semesterId":"123","title":"Fall\n2026"},{"semesterId":"bad","title":"Drop"}]}}"#;
+        let parsed_sched = parse_sync_schedule_reply(sched, Some("123")).unwrap().sync_schedule.unwrap();
+        assert_eq!(parsed_sched.semesters, vec![SyncSemester { semester_id: "123".into(), title: "Fall 2026".into() }]);
+        assert_eq!(parse_sync_schedule_reply(sched, None), Err("unavailable"));
+        assert!(parse_sync_schedule_reply(br#"{"syncSchedule":{"owner":"chrome","handedOver":false,"semesterId":"123","enabledAt":1000,"lastAttemptAt":null,"unsupported":false}}"#, Some("123")).is_err());
+        assert!(parse_sync_schedule_reply(br#"{"syncSchedule":{"owner":"companion","handedOver":false,"semesterId":"123","enabledAt":1000,"lastAttemptAt":null,"unsupported":true}}"#, Some("123")).is_err());
+        assert!(parse_sync_schedule_reply(br#"{"syncSchedule":{"owner":"bad","handedOver":false,"semesterId":null,"enabledAt":null,"lastAttemptAt":null,"unsupported":false}}"#, None).is_err());
     }
 
     #[cfg(windows)]

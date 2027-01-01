@@ -12,7 +12,7 @@ const assets=new Map([
   ['/manage/icon.png',['../../extension/icons/icon-48.png','image/png']],
 ]);
 
-export function createManagement({token,directory,pairingCode,getScope,connected,browserPaired,automaticRetrieval,changeRetrieval,revoke,getAnalytics,getExportsEnabled,setExportsEnabled,exportTtlMs,port}) {
+export function createManagement({token,directory,pairingCode,getScope,connected,browserPaired,automaticRetrieval,changeRetrieval,revoke,getAnalytics,getExportsEnabled,setExportsEnabled,exportTtlMs,getSyncSchedule,setSyncSchedule,getSemesters,port}) {
   if(typeof token!=='string' || !/^[a-f0-9]{64}$/.test(token)) throw new Error('Invalid management token.');
   const expected=Buffer.from('Bearer '+token);
   let register;
@@ -71,15 +71,39 @@ export function createManagement({token,directory,pairingCode,getScope,connected
         return send(500,{error:'Could not update temporary export setting.'});
       }
     }
+    if(req.method==='POST' && url.pathname==='/manage/api/sync-schedule') {
+      if(url.search || req.headers['content-type']!=='application/json') return send(400,{error:'Invalid sync schedule request.'});
+      const chunks=[];let length=0;
+      for await(const chunk of req) {
+        length+=chunk.length;
+        if(length>128) return send(413,{error:'Setting request is too large.'});
+        chunks.push(chunk);
+      }
+      let value;
+      try {value=JSON.parse(Buffer.concat(chunks).toString('utf8'));} catch {}
+      if(!value || typeof value!=='object' || Array.isArray(value) || Object.keys(value).length!==1 || (value.semesterId!==null && (typeof value.semesterId!=='string' || !/^\d{1,64}$/.test(value.semesterId))))
+        return send(400,{error:'Expected a numeric semesterId or null.'});
+      if(!setSyncSchedule) return send(503,{error:'Automatic sync scheduling is unavailable.'});
+      try {
+        const schedule=await setSyncSchedule(value.semesterId);
+        const semesters=getSemesters?await getSemesters():[];
+        return send(200,{syncSchedule:{...schedule,semesters}});
+      } catch(error) {
+        const status=Number.isInteger(error?.status)?error.status:500;
+        const code=Number.isInteger(error?.status) && typeof error?.code==='string'?error.code:undefined;
+        return send(status,{error:error?.message || 'Could not update automatic sync schedule.',...(code?{code}:{})});
+      }
+    }
     const provider=url.searchParams.get('library') || 'nyu';
     if(!['nyu','demo'].includes(provider)) return send(400,{error:'Unknown library.'});
     const {cache,requests}=getScope(provider);
     if(req.method==='GET' && url.pathname==='/manage/api/status') {
-      const [stats,documents,pending]=await Promise.all([cache.stats(),cache.list(),requests.pendingDocuments()]);
+      const [stats,documents,pending,semesters]=await Promise.all([cache.stats(),cache.list(),requests.pendingDocuments(),provider==='nyu' && getSemesters?getSemesters():Promise.resolve([])]);
       const isConnected=connected(provider);
       const connectionState=isConnected?'connected':browserPaired()?'disconnected':'unpaired';
       const allowTemporaryExports=typeof getExportsEnabled==='function'?getExportsEnabled()===true:undefined;
-      return send(200,{version:COMPANION_VERSION,pairingCode,connected:isConnected,connectionState,analytics:getAnalytics?.()?.status?.() || {enabled:false,configured:false},allowTemporaryExports,...(allowTemporaryExports!==undefined && Number.isSafeInteger(exportTtlMs) && exportTtlMs>0?{exportTtlMs}:{}),stats,pending,
+      const syncSchedule=provider==='nyu' && getSyncSchedule?{...getSyncSchedule(),semesters}:undefined;
+      return send(200,{version:COMPANION_VERSION,pairingCode,connected:isConnected,connectionState,analytics:getAnalytics?.()?.status?.() || {enabled:false,configured:false},allowTemporaryExports,...(allowTemporaryExports!==undefined && Number.isSafeInteger(exportTtlMs) && exportTtlMs>0?{exportTtlMs}:{}),...(syncSchedule?{syncSchedule}:{}),stats,pending,
         automaticRetrieval:automaticRetrieval?.(),
         documents:documents.map(({id,title,courseTitle,extension,bytes,fetchedAt})=>({id,title,courseTitle,extension,bytes,fetchedAt}))});
     }

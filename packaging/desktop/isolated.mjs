@@ -42,6 +42,7 @@ export async function withProfile(run, slot = randomBytes(16).toString('hex'), o
       readControls: session.readControls,
       changeAnalytics: session.changeAnalytics,
       changeExports: session.changeExports,
+      changeSyncSchedule: session.changeSyncSchedule,
       checkUpdate: session.checkUpdate,
       restartCompanion,
     });
@@ -62,6 +63,7 @@ export async function launch({
   readControls,
   changeAnalytics,
   changeExports,
+  changeSyncSchedule,
   checkUpdate,
   catalog,
   codex,
@@ -81,9 +83,10 @@ export async function launch({
   child.stdin.on('error', () => lines.close());
   let pending = false;
   lines.on('line', async (line) => {
+    const isSyncSchedule = line === 'sync-schedule-off' || /^sync-schedule-set \d{1,64}$/.test(line);
     if (
       pending ||
-      ![
+      (!isSyncSchedule && ![
         'status',
         'catalog',
         'sync',
@@ -104,7 +107,7 @@ export async function launch({
         'exports-on',
         'exports-off',
         'check-update',
-      ].includes(line)
+      ].includes(line))
     )
       return;
     pending = true;
@@ -120,6 +123,7 @@ export async function launch({
         return;
       }
       if (
+        isSyncSchedule ||
         ['controls', 'analytics-on', 'analytics-off', 'exports-on', 'exports-off', 'check-update'].includes(line)
       ) {
         if (ownership !== 'owned' || checkDemo) throw Error('Owner required');
@@ -129,6 +133,8 @@ export async function launch({
           value = await changeAnalytics?.(line === 'analytics-on');
         else if (line === 'exports-on' || line === 'exports-off')
           value = await changeExports?.(line === 'exports-on');
+        else if (line === 'sync-schedule-off') value = await changeSyncSchedule?.(null);
+        else if (isSyncSchedule) value = await changeSyncSchedule?.(line.slice('sync-schedule-set '.length));
         else if (line === 'check-update') value = await checkUpdate?.();
         if (!value) throw Error('Controls unavailable');
         if (child.stdin.writable) child.stdin.write(JSON.stringify(value) + '\n');

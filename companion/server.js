@@ -12,6 +12,7 @@ import {safeLogger} from './logging.js';
 import {createDocumentLinks} from './document-links.js';
 import {createManagement} from './manage.js';
 import {openAnalytics} from './analytics.js';
+import {openSyncScheduler,listScheduleSemesters} from './sync-scheduler.js';
 import {activityRequest,assignmentAttachmentUrl} from '../extension/activity-protocol.js';
 import {acceptsFile,catalogSyncCapability} from '../extension/retrieval-protocol.js';
 
@@ -24,7 +25,7 @@ async function body(req,limit) {
 export async function createCompanion({directory,port=47653,budgetBytes,pairingCode=randomBytes(5).toString('hex'),log=()=>{},vault,managementToken,analyticsOptions={}}={}) {
   if(!directory) throw new Error('Cache directory is required.');
   const emit=safeLogger(log);
-  let cache,catalog,requests,demo;
+  let cache,catalog,requests,demo,syncScheduler=null;
   const demoLms=createDemoLms();
   let client=null,settings={allowTemporaryExports:false},settingsQueue=Promise.resolve(),exports,primaryExports,analytics=null;
   const setExportsEnabled=enabled=>{
@@ -78,7 +79,11 @@ export async function createCompanion({directory,port=47653,budgetBytes,pairingC
     automaticRetrieval,
     changeRetrieval:enabled=>automaticRetrieval()===undefined?null:workerChannel.changeRetrieval(enabled),
     getScope:provider=>provider==='demo'?demo:{cache,requests},connected:provider=>workerChannel.connected(provider),browserPaired,
-    revoke:documentLinks.revoke,getAnalytics:()=>analytics,getExportsEnabled:()=>settings.allowTemporaryExports,setExportsEnabled,exportTtlMs:EXPORT_TTL_MS,port:()=>server.address().port});
+    revoke:documentLinks.revoke,getAnalytics:()=>analytics,getExportsEnabled:()=>settings.allowTemporaryExports,setExportsEnabled,exportTtlMs:EXPORT_TTL_MS,
+    getSyncSchedule:()=>syncScheduler?.status() ?? null,
+    setSyncSchedule:semesterId=>syncScheduler?syncScheduler.setSchedule(semesterId):Promise.reject(Object.assign(new Error('Automatic sync scheduling is unavailable.'),{status:503})),
+    getSemesters:async()=>catalog?listScheduleSemesters(await catalog.read()):[],
+    port:()=>server.address().port});
   const send=(res,status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
   const server=http.createServer(async(req,res)=>{
     const started=Date.now();let route='unknown';
@@ -130,10 +135,14 @@ export async function createCompanion({directory,port=47653,budgetBytes,pairingC
         if(failedPairings>=10) {scopedLog('pair.rejected',{code:'RATE_LIMITED'});return send(res,429,{error:'Too many pairing attempts. Wait a minute.'});}
         const value=JSON.parse((await body(req,4096)).toString());
         if(!same(value.code?.trim().toLowerCase(),pairingCode)) {failedPairings++;scopedLog('pair.rejected',{code:'CODE_MISMATCH'});return send(res,403,{error:'Pairing code did not match.'});}
-        const token=randomBytes(32).toString('hex');client={origin,token};
-        retrievalReport=undefined;
-        workerChannel.resetRetrieval();
-        await vault.writeJson('pairing.json',client);
+        const token=randomBytes(32).toString('hex');
+        const rotate=async()=>{
+          client={origin,token};
+          retrievalReport=undefined;
+          workerChannel.resetRetrieval();
+          await vault.writeJson('pairing.json',client);
+        };
+        await (syncScheduler?syncScheduler.withPairingChange(rotate):rotate());
         scopedLog('pair.accepted',{origin});
         return send(res,200,{...session(),...await cache.stats()});
       }
@@ -154,6 +163,39 @@ export async function createCompanion({directory,port=47653,budgetBytes,pairingC
         // Allow one missed minute of the existing Chrome reconnect alarm.
         recordRetrieval(value.enabled);
         return send(res,200,{ok:true,control:!!manage});
+      }
+      if(url.pathname==='/v1/sync-schedule/handover' && req.method==='POST') {
+        if(provider!=='nyu') return send(res,404,{error:'Not found.'});
+        if(!syncScheduler) return send(res,503,{error:'Automatic sync scheduling is unavailable.'});
+        const value=JSON.parse((await body(req,1024)).toString());
+        if(!value || typeof value!=='object' || Array.isArray(value) || Object.keys(value).some(key=>!['version','legacySchedule','legacyAttempt','legacyScheduleUpdatedAt'].includes(key)))
+          return send(res,400,{error:'Invalid sync schedule handover payload.'});
+        if(client!==authenticatedClient) return send(res,401,{error:'Browser pairing changed. Retry with the current pairing.'});
+        try {
+          const result=await syncScheduler.handover({client:authenticatedClient,version:value.version,legacySchedule:value.legacySchedule,legacyAttempt:value.legacyAttempt,legacyScheduleUpdatedAt:value.legacyScheduleUpdatedAt});
+          if(client!==authenticatedClient) return send(res,401,{error:'Browser pairing changed. Retry with the current pairing.'});
+          return send(res,200,result);
+        } catch(error) {
+          return send(res,Number.isInteger(error?.status)?error.status:500,{error:error.message,code:error.code});
+        }
+      }
+      if(url.pathname==='/v1/sync-schedule') {
+        if(provider!=='nyu') return send(res,404,{error:'Not found.'});
+        if(!syncScheduler) return send(res,503,{error:'Automatic sync scheduling is unavailable.'});
+        if(req.method==='GET') return send(res,200,syncScheduler.status());
+        if(req.method==='POST') {
+          const value=JSON.parse((await body(req,256)).toString());
+          if(!value || typeof value!=='object' || Array.isArray(value) || Object.keys(value).length!==1)
+            return send(res,400,{error:'Expected a numeric semesterId or null.'});
+          if(client!==authenticatedClient) return send(res,401,{error:'Browser pairing changed. Retry with the current pairing.'});
+          try {
+            const result=await syncScheduler.setSchedule(value.semesterId,{requireHandover:true,client:authenticatedClient});
+            if(client!==authenticatedClient) return send(res,401,{error:'Browser pairing changed. Retry with the current pairing.'});
+            return send(res,200,result);
+          } catch(error) {
+            return send(res,Number.isInteger(error?.status)?error.status:500,{error:error.message,code:error.code});
+          }
+        }
       }
       if(req.method==='POST' && url.pathname==='/v1/requests/course-activity') {
         if(provider!=='nyu') return send(res,400,{error:'Course activity is available for NYU Brightspace.'});
@@ -237,7 +279,7 @@ export async function createCompanion({directory,port=47653,budgetBytes,pairingC
         if(provider==='nyu' && snapshot.semesterId && result.complete===result.courses) void analytics?.record('sync');
         scopedLog('catalog.synced',result);return send(res,200,result);
       }
-      if(['GET','POST'].includes(req.method) && url.pathname==='/v1/status') return send(res,200,{...await cache.stats(),workerConnected:workerChannel.connected(provider),...workerChannel.capabilities(provider),provider,storageEncrypted:true,...settings});
+      if(['GET','POST'].includes(req.method) && url.pathname==='/v1/status') return send(res,200,{...await cache.stats(),workerConnected:workerChannel.connected(provider),...workerChannel.capabilities(provider),provider,storageEncrypted:true,...settings,...(provider==='nyu'?{syncScheduler:Boolean(syncScheduler)}:{})});
       if(req.method==='GET' && url.pathname==='/v1/cache/documents') return send(res,200,{documents:await cache.list(),...workerChannel.capabilities(provider)});
       const document=url.pathname.match(/^\/v1\/cache\/documents\/([a-f0-9]{64})$/);
       if(req.method==='GET' && document) {
@@ -293,7 +335,8 @@ export async function createCompanion({directory,port=47653,budgetBytes,pairingC
     const demoCatalog=await openCatalog(demoDirectory,{vault:demoVault,provider:'demo'}),demoCache=await openCache(demoDirectory,{vault:demoVault,budgetBytes,provider:'demo'});
     const demoExports=await openExports(demoDirectory);await demoExports.clean(true);await demoExports.setEnabled(settings.allowTemporaryExports);
     demo={cache:demoCache,catalog:demoCatalog,exports:demoExports,tickets:new Map(),requests:await openRequests(demoDirectory,{catalog:demoCatalog,cache:demoCache,vault:demoVault,provider:'demo',notify:()=>workerChannel.notify('demo'),fileSupport:meta=>workerChannel.fileSupport(meta,'demo'),workerConnected:()=>workerChannel.connected('demo'),syncWorkerConnected:()=>workerChannel.catalogSyncConnected('demo'),log:emit})};
+    syncScheduler=await openSyncScheduler({vault,catalog,requests,getClient:()=>client});
   }
-  catch(error) {await analytics?.close();workerChannel.close();await new Promise(resolve=>server.close(resolve));await exports?.close();throw error;}
-  return {server,cache,requests,demo,analytics,pairingCode,get browserPaired(){return browserPaired();},url:`http://127.0.0.1:${server.address().port}`,close:async()=>{documentLinks.clear();await analytics?.close();await new Promise(resolve=>{workerChannel.close();server.close(resolve);server.closeAllConnections();});await exports.close();await demo.exports.close();}};
+  catch(error) {await syncScheduler?.close();await analytics?.close();workerChannel.close();await new Promise(resolve=>server.close(resolve));await exports?.close();throw error;}
+  return {server,cache,requests,demo,analytics,syncScheduler,pairingCode,get browserPaired(){return browserPaired();},url:`http://127.0.0.1:${server.address().port}`,close:async()=>{documentLinks.clear();await syncScheduler?.close();await analytics?.close();await new Promise(resolve=>{workerChannel.close();server.close(resolve);server.closeAllConnections();});await exports.close();await demo.exports.close();}};
 }

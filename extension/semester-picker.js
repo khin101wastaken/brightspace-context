@@ -88,8 +88,14 @@ export function enhanceSemesterPicker(select) {
   refresh();return {refresh};
 }
 
-export function renderAutoSyncPicker(select,hint,semesters,{autoCatalogSync,companionPairing}) {
-  const target=String(autoCatalogSync?.semesterId || '');
+export function renderAutoSyncPicker(select,hint,semesters,{autoCatalogSync,companionPairing,companionSchedule}) {
+  const status=companionSchedule?.status;
+  const loading=status==='loading';
+  const unknown=status==='unknown';
+  const unsupported=status==='unsupported' || companionSchedule?.unsupported===true;
+  const handedOver=!unsupported && (status==='companion' || companionSchedule?.handedOver===true);
+  const blocked=Boolean(companionSchedule) && (loading || unknown || unsupported || (status==='chrome' && companionSchedule.allowChromeSchedule!==true));
+  const target=(unsupported || loading || unknown)?'':handedOver?String(companionSchedule.semesterId || ''):String(autoCatalogSync?.semesterId || '');
   const options=new Map([['','Off']]);
   for(const term of semesters) {
     const id=String(term.semesterId);
@@ -107,8 +113,17 @@ export function renderAutoSyncPicker(select,hint,semesters,{autoCatalogSync,comp
     }));
   }
   select.value=target;
-  hint.textContent=!companionPairing?.token
-    ? (companionPairing?.paired?'Start the companion and refresh this page to unlock your semesters.':'Pair Chrome with the companion to enable automatic sync.')
-    : options.size===1?'Choose Refresh semester list in the sidebar to load your NYU semesters.'
-    : 'Refresh one semester every 6 hours while Chrome is running and NYU is selected. Stay signed in to Brightspace. No files are downloaded.';
+  select.disabled=blocked;
+  hint.textContent=unsupported
+    ? 'Automatic sync schedule uses a newer format. Existing settings were preserved.'
+    : loading
+      ? 'Checking automatic sync status…'
+      : unknown
+        ? (companionSchedule?.message || 'Automatic sync status unavailable. Retry when the companion is running.')
+        : handedOver
+          ? 'Shared with Brightspace Context desktop. Refreshes every 6 hours while paired and queues work if Chrome is offline. No files are downloaded.'
+          : !companionPairing?.token
+            ? (companionPairing?.paired?'Start the companion and refresh this page to unlock your semesters.':'Pair Chrome with the companion to enable automatic sync.')
+            : options.size===1?'Choose Refresh semester list in the sidebar to load your NYU semesters.'
+            : 'Refresh one semester every 6 hours while Chrome is running and NYU is selected. Stay signed in to Brightspace. No files are downloaded.';
 }

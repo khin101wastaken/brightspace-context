@@ -43,9 +43,20 @@ export function Tabs({
 const background = 'Keep running when the window closes';
 
 type AnalyticsState = { configured: boolean; enabled: boolean };
+type SyncSemester = { semesterId: string; title: string };
+type SyncScheduleState = {
+  owner: 'companion' | 'chrome' | 'unsupported';
+  handedOver: boolean;
+  semesterId: string | null;
+  enabledAt: number | null;
+  lastAttemptAt: number | null;
+  unsupported: boolean;
+  semesters: SyncSemester[];
+};
 type ControlsState = {
   analytics: AnalyticsState | null;
   allowTemporaryExports: boolean | null;
+  syncSchedule: SyncScheduleState | null;
 };
 type UpdateResult = {
   status: string;
@@ -159,6 +170,7 @@ export function usePreferences(appMode: AppMode, controlsOwner: boolean) {
       setControls((current) => ({
         analytics: next.analytics ?? current?.analytics ?? null,
         allowTemporaryExports: current?.allowTemporaryExports ?? null,
+        syncSchedule: current?.syncSchedule ?? null,
       }));
       setControlsMessage(
         enabled
@@ -190,6 +202,7 @@ export function usePreferences(appMode: AppMode, controlsOwner: boolean) {
       setControls((current) => ({
         analytics: current?.analytics ?? null,
         allowTemporaryExports: next.allowTemporaryExports ?? current?.allowTemporaryExports ?? null,
+        syncSchedule: current?.syncSchedule ?? null,
       }));
       setControlsMessage(
         enabled
@@ -198,6 +211,41 @@ export function usePreferences(appMode: AppMode, controlsOwner: boolean) {
       );
     } catch {
       setControlsMessage('Could not update temporary export setting.');
+    } finally {
+      controlsWriteActive.current = false;
+      setControlsBusy(false);
+    }
+  }
+
+  async function updateSyncSchedule(semesterId: string | null) {
+    if (
+      !controlsOwner ||
+      controlsWriteActive.current ||
+      !controls?.syncSchedule?.handedOver ||
+      controls.syncSchedule.unsupported
+    )
+      return;
+    controlsWriteActive.current = true;
+    controlsReadGen.current++;
+    setControlsBusy(true);
+    try {
+      const next = await invoke<ControlsState>('set_sync_schedule', { semesterId });
+      const ack = next.syncSchedule;
+      if (!ack || ack.owner !== 'companion' || !ack.handedOver || ack.unsupported || ack.semesterId !== semesterId) {
+        throw new Error('Unconfirmed sync schedule update');
+      }
+      setControls((current) => ({
+        analytics: current?.analytics ?? null,
+        allowTemporaryExports: current?.allowTemporaryExports ?? null,
+        syncSchedule: ack,
+      }));
+      setControlsMessage(
+        semesterId
+          ? 'Automatic catalog sync updated.'
+          : 'Automatic catalog sync turned off.',
+      );
+    } catch {
+      setControlsMessage('Could not update automatic catalog sync.');
     } finally {
       controlsWriteActive.current = false;
       setControlsBusy(false);
@@ -265,6 +313,7 @@ export function usePreferences(appMode: AppMode, controlsOwner: boolean) {
     refreshControls,
     updateAnalytics,
     updateExports,
+    updateSyncSchedule,
     updateBusy,
     updateResult,
     updateError,
@@ -295,6 +344,7 @@ export function SettingsPage({
 }: { prefs: ReturnType<typeof usePreferences> } & PauseProps) {
   const [tab, change] = useState('General');
   const [checked, check] = useState(false);
+  const [syncChoice, setSyncChoice] = useState('');
   const {
     theme,
     setTheme,
@@ -310,6 +360,7 @@ export function SettingsPage({
     controlsMessage,
     updateAnalytics,
     updateExports,
+    updateSyncSchedule,
     updateBusy,
     updateResult,
     updateError,
@@ -320,7 +371,7 @@ export function SettingsPage({
     quit,
   } = prefs;
   useEffect(() => {
-    if (tab === 'Privacy' && controlsOwner) void prefs.refreshControls();
+    if ((tab === 'Privacy' || tab === 'Sync & retrieval') && controlsOwner) void prefs.refreshControls();
   }, [tab, controlsOwner, prefs.refreshControls]);
   function option(Icon: LucideIcon, label: string) {
     const pause = label === 'Pause retrieval';
@@ -355,6 +406,25 @@ export function SettingsPage({
   }
   const analyticsState = controls?.analytics ?? null;
   const exportsState = controls?.allowTemporaryExports ?? null;
+  const syncState = controls?.syncSchedule ?? null;
+  const syncSemesters = syncState?.semesters ?? [];
+  const syncActive = Boolean(
+    syncState?.handedOver && !syncState.unsupported && syncState.semesterId !== null,
+  );
+  const activeTermTitle =
+    syncState?.semesterId !== null && syncState?.semesterId !== undefined
+      ? (syncSemesters.find((s) => s.semesterId === syncState.semesterId)?.title ??
+        'Previously selected semester')
+      : null;
+  const displayedSyncTerm =
+    syncState?.semesterId ??
+    (syncSemesters.some((s) => s.semesterId === syncChoice)
+      ? syncChoice
+      : (syncSemesters[0]?.semesterId ?? ''));
+  const syncOptions =
+    syncState?.semesterId && !syncSemesters.some((s) => s.semesterId === syncState.semesterId)
+      ? [{ semesterId: syncState.semesterId, title: 'Previously selected semester' }, ...syncSemesters]
+      : syncSemesters;
   return (
     <article className="preferences">
       <h1>Settings</h1>
@@ -433,8 +503,80 @@ export function SettingsPage({
       )}
       {tab === 'Sync & retrieval' && (
         <>
-          <h2>Fall 2026</h2>
-          {option(Clock, 'Sync automatically')}
+          {controlsOwner ? (
+            <>
+              <h2>Automatic catalog sync</h2>
+              <label className="setting">
+                <Clock />
+                Semester
+                <select
+                  aria-label="Automatic sync semester"
+                  value={displayedSyncTerm}
+                  disabled={
+                    controlsBusy ||
+                    !syncState?.handedOver ||
+                    syncState.unsupported ||
+                    (!syncActive && !syncOptions.length)
+                  }
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setSyncChoice(next);
+                    if (syncActive) void updateSyncSchedule(next || null);
+                  }}
+                >
+                  {syncActive && <option value="">Off</option>}
+                  {!syncOptions.length && <option value="">No semesters discovered</option>}
+                  {syncOptions.map((term) => (
+                    <option key={term.semesterId} value={term.semesterId}>
+                      {term.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                className="setting"
+                role="switch"
+                aria-checked={syncActive}
+                disabled={
+                  controlsBusy ||
+                  !syncState?.handedOver ||
+                  syncState.unsupported ||
+                  (!syncActive && !displayedSyncTerm)
+                }
+                onClick={() => void updateSyncSchedule(syncActive ? null : displayedSyncTerm)}
+              >
+                <Clock />
+                Sync automatically
+                <span className="switch" />
+              </button>
+              <p role="status">
+                {syncState === null
+                  ? 'Automatic sync settings unavailable.'
+                  : syncState.unsupported
+                    ? 'Automatic sync schedule uses a newer format. Existing settings were preserved.'
+                    : !syncState.handedOver
+                      ? 'Open or update Chrome to hand over automatic sync scheduling. Only one scheduler runs per profile.'
+                      : syncActive
+                        ? 'Syncs ' +
+                          activeTermTitle +
+                          ' every 6 hours via paired Chrome. Queues work if Chrome is offline. No files are downloaded.'
+                        : syncOptions.length
+                          ? 'Off. Choose a semester and turn on Sync automatically to refresh every 6 hours. No files are downloaded.'
+                          : 'Off. Refresh semesters in Chrome or run a catalog sync first.'}
+              </p>
+              {controlsMessage && <p role="status">{controlsMessage}</p>}
+            </>
+          ) : isolated ? (
+            <>
+              <h2>Automatic catalog sync</h2>
+              <p>Automatic sync settings are managed by the owning desktop window.</p>
+            </>
+          ) : (
+            <>
+              <h2>Fall 2026</h2>
+              {option(Clock, 'Sync automatically')}
+            </>
+          )}
           {retrievalStatus ? (
             <div className="setting" role="status">
               <Pause />
