@@ -7,10 +7,15 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCompanion } from '../../companion/server.js';
 import { root, probe } from './discovery.mjs';
-import { legacyFixture } from './legacy-discovery.mjs';
+import {
+  inspectLegacyFixture,
+  legacyFixture,
+  powerShellExecutable,
+} from './legacy-discovery.mjs';
 import { openSession } from './owner.mjs';
 import { readStatus } from './status.mjs';
 
+const shell = powerShellExecutable();
 const slot = randomUUID();
 const script = fileURLToPath(new URL('./legacy-fixture.ps1', import.meta.url));
 const token = randomBytes(32).toString('hex');
@@ -26,6 +31,7 @@ try {
   });
   const port = app.server.address().port;
   const legacy = legacyFixture(slot, port);
+  const inspect = inspectLegacyFixture(slot, port);
   const acquire = () => openSession(slot, undefined, undefined, 0, legacy);
   const health = await readStatus(port, token);
   assert.equal(health.connectionState, 'unpaired');
@@ -37,25 +43,49 @@ try {
     assert.equal(await probe(slot), null);
   };
   assert.equal(await legacy(), 'occupied');
+  const listenerOnly = await inspect();
+  assert.equal(listenerOnly.state, 'occupied');
+  assert.equal(listenerOnly.reason, 'listener');
+  assert.equal(listenerOnly.blocked, true);
+  assert.match(listenerOnly.message, /47653/);
   await blocked();
   assert.deepEqual(await readStatus(port, token), health);
   console.log('Listener alone blocked launch. Independent service still authenticated.');
-  mutex = spawn('pwsh.exe', ['-NoProfile', '-File', script, '-Slot', slot, '-Hold'], {
-    windowsHide: true,
-    stdio: ['pipe', 'pipe', 'inherit'],
-  });
+  mutex = spawn(
+    shell,
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', script, '-Slot', slot, '-Hold'],
+    {
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'inherit'],
+    },
+  );
   exited = once(mutex, 'close');
   const [ready] = await once(mutex.stdout, 'data', { signal: AbortSignal.timeout(8000) });
   assert.equal(ready.toString().trim(), 'ready');
+  const both = await inspect();
+  assert.equal(both.state, 'occupied');
+  assert.equal(both.reason, 'tray_and_listener');
+  assert.equal(both.blocked, true);
+  assert.match(both.message, /Exit companion/);
   await blocked();
   assert.deepEqual(await readStatus(port, token), health);
   await app.close();
   app = undefined;
+  const trayOnly = await inspect();
+  assert.equal(trayOnly.state, 'occupied');
+  assert.equal(trayOnly.reason, 'tray');
+  assert.equal(trayOnly.blocked, true);
+  assert.match(trayOnly.message, /Exit companion/);
   await blocked();
   console.log('Tray with worker and tray alone both blocked launch.');
   mutex.stdin.end();
   assert.equal((await exited)[0], 0);
   mutex = undefined;
+  const clear = await inspect();
+  assert.equal(clear.state, 'clear');
+  assert.equal(clear.reason, 'none');
+  assert.equal(clear.blocked, false);
+  assert.equal(clear.message, '');
   assert.equal(await legacy(), 'clear');
   owner = await acquire();
   assert.equal(owner.ownership, 'owned');

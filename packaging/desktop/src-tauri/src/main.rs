@@ -2,8 +2,21 @@
 
 mod status;
 mod lifecycle;
+mod legacy;
 
-fn main() {
+fn main() -> std::process::ExitCode {
+    #[cfg(windows)]
+    {
+        let production_flag = std::env::args_os().any(|arg| arg == "--production-guard");
+        let debug_profile = cfg!(all(debug_assertions, brightspace_debug_profile));
+        if legacy::legacy_guard_required(production_flag, debug_profile) {
+            let status = legacy::check_production_legacy();
+            if status.blocked {
+                legacy::show_blocked_dialog(&status);
+                return std::process::ExitCode::from(2);
+            }
+        }
+    }
     tauri::Builder::default()
         .manage(status::Bridge::new())
         .manage(lifecycle::Background::default())
@@ -16,4 +29,5 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("Could not launch desktop preview");
+    std::process::ExitCode::SUCCESS
 }
