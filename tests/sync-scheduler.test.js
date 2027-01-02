@@ -888,7 +888,7 @@ test('extension background latches failed handover marker writes and rejects mal
         }
         return Response.json({ error: 'Not found.' }, { status: 404 });
       }
-      if (u.pathname === '/v1/sync-schedule') {
+      if (u.pathname === '/v1/sync-schedule' || u.pathname === '/v1/sync-schedule/status') {
         if (mode === 'bad-id') return Response.json({ owner: 'companion', handedOver: true, unsupported: false, semesterId: 'bad', enabledAt: BASE, lastAttemptAt: null });
         if (mode === 'bad-unsupported') return Response.json({ owner: 'companion', handedOver: false, unsupported: true, semesterId: null, enabledAt: null, lastAttemptAt: null });
       }
@@ -1040,7 +1040,7 @@ test('delayed 404 or 200 GET responses after rollback and legacy save cannot ove
       if (u.pathname === '/v1/sync-schedule/handover') {
         return new Promise((resolve) => waiters.push({ kind: 'handover', resolve }));
       }
-      if (u.pathname === '/v1/sync-schedule') {
+      if (u.pathname === '/v1/sync-schedule' || u.pathname === '/v1/sync-schedule/status') {
         return new Promise((resolve) => waiters.push({ kind: 'get', resolve }));
       }
       return Response.json({ error: 'Not found.' }, { status: 404 });
@@ -1196,6 +1196,10 @@ test('re-upgrade GET preserves newer legacy edit via handover, and delayed hando
       if (u.pathname === '/v1/sync-schedule/handover') {
         lastHandoverBody = JSON.parse(init.body);
         return new Promise((resolve) => handoverWaiters.push(resolve));
+      }
+      if (u.pathname === '/v1/sync-schedule/status') {
+        getCalls += 1;
+        return Response.json({ owner: 'companion', handedOver: true, unsupported: false, semesterId: '111', enabledAt: BASE, lastAttemptAt: null });
       }
       if (u.pathname === '/v1/sync-schedule') {
         if ((init.method || 'GET') === 'GET') {
@@ -1377,4 +1381,63 @@ test('offline legacy companion probe never writes pending marker or clears user 
     windowsHide: true,
   });
   assert.match(stdout, /TEST_COMPLETE/);
+});
+
+test('getCompanionSyncSchedule sends POST with Origin so Chrome MV3 GET omission does not cause 403', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'bs-sync-origin-'));
+  const vault = await openVault(dir, {
+    protector: {
+      protect: async (bytes) => bytes,
+      unprotect: async (bytes) => bytes,
+    },
+  });
+  const mgmtToken = randomBytes(32).toString('hex');
+  const app = await createCompanion({
+    directory: dir,
+    port: 0,
+    vault,
+    managementToken: mgmtToken,
+    analyticsOptions: { endpoint: '' },
+  });
+  try {
+    const port = app.server.address().port;
+    // Match Chrome MV3 service worker fetch behavior: omit Origin on GET/HEAD, include Origin on POST/PUT.
+    const chromeLikeFetch = (url, init = {}) => {
+      const target = new URL(url);
+      target.port = String(port);
+      const method = (init.method || 'GET').toUpperCase();
+      const headers = { ...(init.headers || {}) };
+      if (method !== 'GET' && method !== 'HEAD') headers.Origin = EXT_ORIGIN;
+      return fetch(target.href, { ...init, method, headers });
+    };
+    const pair = await (
+      await chromeLikeFetch('http://127.0.0.1:47653/v1/pair', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: app.pairingCode }),
+      })
+    ).json();
+    const status = await getCompanionSyncSchedule(pair.token, chromeLikeFetch);
+    assert.equal(status.owner, 'chrome');
+    assert.equal(status.handedOver, false);
+
+    // Reject non-empty bodies on POST /v1/sync-schedule/status.
+    const bad = await chromeLikeFetch('http://127.0.0.1:47653/v1/sync-schedule/status', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${pair.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ semesterId: '123' }),
+    });
+    assert.equal(bad.status, 400);
+
+    // Reject requests missing Origin on POST /v1/sync-schedule/status too.
+    const noOrigin = await fetch(`http://127.0.0.1:${port}/v1/sync-schedule/status`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${pair.token}`, 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(noOrigin.status, 403);
+  } finally {
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+  }
 });

@@ -179,6 +179,15 @@ export async function createCompanion({directory,port=47653,budgetBytes,pairingC
           return send(res,Number.isInteger(error?.status)?error.status:500,{error:error.message,code:error.code});
         }
       }
+      if(url.pathname==='/v1/sync-schedule/status' && req.method==='POST') {
+        if(provider!=='nyu') return send(res,404,{error:'Not found.'});
+        if(!syncScheduler) return send(res,503,{error:'Automatic sync scheduling is unavailable.'});
+        const value=JSON.parse((await body(req,128)).toString() || '{}');
+        if(!value || typeof value!=='object' || Array.isArray(value) || Object.keys(value).length)
+          return send(res,400,{error:'Sync schedule status accepts an empty object.'});
+        if(client!==authenticatedClient) return send(res,401,{error:'Browser pairing changed. Retry with the current pairing.'});
+        return send(res,200,syncScheduler.status());
+      }
       if(url.pathname==='/v1/sync-schedule') {
         if(provider!=='nyu') return send(res,404,{error:'Not found.'});
         if(!syncScheduler) return send(res,503,{error:'Automatic sync scheduling is unavailable.'});

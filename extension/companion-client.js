@@ -28,7 +28,9 @@ export const finishRequest=(value,token,fetcher=fetch,{provider='nyu'}={})=>requ
 export const progressRequest=(value,token,fetcher=fetch,{provider='nyu'}={})=>request('/v1/requests/progress',{token,provider,method:'POST',body:JSON.stringify(value),headers:{'Content-Type':'application/json'}},fetcher);
 export const retryLoginRequests=(token,fetcher=fetch,{provider='nyu'}={})=>request('/v1/requests/retry-login',{token,provider,method:'POST'},fetcher);
 export const handoverSyncSchedule=(payload,token,fetcher=fetch)=>request('/v1/sync-schedule/handover',{token,method:'POST',body:JSON.stringify(payload),headers:{'Content-Type':'application/json'},timeoutMs:5000,redirect:'error'},fetcher);
-export const getCompanionSyncSchedule=(token,fetcher=fetch)=>request('/v1/sync-schedule',{token,method:'GET',timeoutMs:5000,redirect:'error'},fetcher);
+// A privileged extension GET may omit Origin. POST keeps the companion's
+// existing origin + token checks without treating a healthy companion as offline or rejecting rollback checks.
+export const getCompanionSyncSchedule=(token,fetcher=fetch)=>request('/v1/sync-schedule/status',{token,method:'POST',body:'{}',headers:{'Content-Type':'application/json'},timeoutMs:5000,redirect:'error'},fetcher);
 export const setCompanionSyncSchedule=(semesterId,token,fetcher=fetch)=>request('/v1/sync-schedule',{token,method:'POST',body:JSON.stringify({semesterId}),headers:{'Content-Type':'application/json'},timeoutMs:5000,redirect:'error'},fetcher);
 
 export function documentMetadata(catalog,key) {
