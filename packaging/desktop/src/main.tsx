@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { invoke } from '@tauri-apps/api/core';
 import {
   getAppMode,
   getStatus,
@@ -73,6 +74,7 @@ function Sidebar({
   appMode,
   mode,
   commands,
+  openHelp,
   page,
   go,
   configured,
@@ -84,6 +86,7 @@ function Sidebar({
   configured: boolean;
   mode: string;
   commands: () => void;
+  openHelp: () => void;
 }) {
   const chrome =
     live?.chrome ??
@@ -94,13 +97,14 @@ function Sidebar({
         <Layers />
         <span>Brightspace Context</span>
       </div>
-      <button aria-label="Commands" onClick={commands}>
+      <button aria-label="Commands" title="Commands (Ctrl+K)" onClick={commands}>
         <Search />
         <span>Commands</span>
         <kbd>Ctrl K</kbd>
       </button>
       <button
         aria-label="Home"
+        title="Home"
         aria-current={page === 'Home' ? 'page' : undefined}
         onClick={() => go('Home')}
       >
@@ -109,6 +113,7 @@ function Sidebar({
       </button>
       <button
         aria-label="Library"
+        title="Library"
         aria-current={page === 'Library' ? 'page' : undefined}
         onClick={() => go('Library')}
       >
@@ -117,6 +122,7 @@ function Sidebar({
       </button>
       <button
         aria-label="Activity"
+        title="Activity"
         aria-current={page === 'Activity' ? 'page' : undefined}
         onClick={() => go('Activity')}
       >
@@ -125,6 +131,7 @@ function Sidebar({
       </button>
       <button
         aria-label="Integrations"
+        title="Integrations"
         aria-current={page === 'Integrations' ? 'page' : undefined}
         onClick={() => go('Integrations')}
       >
@@ -145,13 +152,14 @@ function Sidebar({
       </footer>
       <button
         aria-label="Settings"
+        title="Settings"
         aria-current={page === 'Settings' ? 'page' : undefined}
         onClick={() => go('Settings')}
       >
         <Settings />
         <span>Settings</span>
       </button>
-      <button aria-label="Help" onClick={commands}>
+      <button aria-label="Help" title="Help — Setup guide" onClick={openHelp}>
         <CircleHelp />
         <span>Help</span>
       </button>
@@ -277,9 +285,14 @@ function Home({
   const liveActivityEntries: LiveActivityEntry[] = useMemo(
     () =>
       isProduction && liveModel
-        ? projectActivity(workspace.snapshot, liveModel, { paused: retrieval.paused === true })
+        ? projectActivity(workspace.snapshot, liveModel, {
+            paused:
+              retrieval.paused === true ||
+              (retrieval.paused === null && workspace.snapshot?.automaticRetrieval === false),
+            chromeConnected: live?.chrome === 'Connected',
+          })
         : [],
-    [isProduction, liveModel, workspace.snapshot, retrieval.paused],
+    [isProduction, liveModel, workspace.snapshot, retrieval.paused, live?.chrome],
   );
   const liveHomeSummary = useMemo(
     () =>
@@ -365,7 +378,14 @@ function Home({
       : library.find((f) => f.id === selected)
     : undefined;
   const [browser, showBrowser] = useState(false);
+  const [helpNotice, setHelpNotice] = useState(false);
   function go(next: Page) {
+    if (next !== 'Activity') {
+      setLiveEventId(null);
+    }
+    if (next !== 'Home' && next !== 'Library') {
+      setLiveDocId(null);
+    }
     navigate(next);
   }
   function reveal(id: string) {
@@ -375,9 +395,10 @@ function Home({
     requestAnimationFrame(() => document.getElementById(id)?.focus());
   }
   function revealLive(selectionId: string | null, expandIds: string[] = [], focusId?: string) {
+    setLiveEventId(null);
     setForcedExpand(expandIds);
     setLiveDocId(selectionId);
-    go('Library');
+    navigate('Library');
     const targetId = focusId || selectionId;
     if (targetId) {
       requestAnimationFrame(() =>
@@ -404,17 +425,44 @@ function Home({
     return () => observer.disconnect();
   }, [page, selected, generation, isProduction, timeline]);
   const dialog = useRef<HTMLDialogElement>(null);
+  const lastFocusRef = useRef<HTMLElement | null>(null);
+  const skipRestoreFocusRef = useRef(false);
   const [query, search] = useState('');
   const [source, showSource] = useState(false);
   function commands(isSource = false, site = false) {
+    lastFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    skipRestoreFocusRef.current = false;
+    setHelpNotice(false);
     showBrowser(site);
     showSource(isSource);
     search('');
     dialog.current?.showModal();
     requestAnimationFrame(() => dialog.current?.querySelector('input')?.focus());
   }
-  function select(id: string) {
+  async function openHelp() {
+    if (appMode !== 'fixture') {
+      try {
+        await invoke('open_setup_guide');
+        return;
+      } catch {
+        // Fall through to show setup guide link text without opening Commands.
+      }
+    }
+    lastFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    skipRestoreFocusRef.current = false;
+    showBrowser(false);
+    showSource(false);
+    setHelpNotice(true);
+    dialog.current?.showModal();
+  }
+  function closeDialog(restoreFocus = true) {
+    skipRestoreFocusRef.current = !restoreFocus;
     dialog.current?.close();
+  }
+  function select(id: string) {
+    closeDialog(false);
     if (home && files.some((f) => f.id === id)) set(reduce(state, { type: 'select', id }));
     else return reveal(id);
     document.getElementById(id)?.focus();
@@ -433,7 +481,7 @@ function Home({
   }
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (dialog.current?.open) return;
+      if (document.querySelector('dialog[open]')) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         commands();
@@ -470,6 +518,7 @@ function Home({
         configured={configured}
         mode={mode}
         commands={() => commands()}
+        openHelp={() => void openHelp()}
       />
       <main key={page}>
         {page === 'Settings' ? (
@@ -508,6 +557,8 @@ function Home({
                   toggle={toggle}
                   pauseDisabled={pauseDisabled}
                   retrievalStatus={retrievalStatus}
+                  chromeState={live?.chrome ?? 'Unknown'}
+                  goIntegrations={() => go('Integrations')}
                 />
               ) : browsing ? (
                 <LiveLibrary
@@ -515,6 +566,10 @@ function Home({
                   model={liveModel}
                   chromeState={live?.chrome ?? 'Unknown'}
                   paused={paused}
+                  canResume={!retrievalStatus}
+                  resumeDisabled={pauseDisabled}
+                  onResumeRetrieval={toggle}
+                  goIntegrations={() => go('Integrations')}
                   selected={liveDocId}
                   choose={setLiveDocId}
                   forcedExpand={forcedExpand}
@@ -526,6 +581,9 @@ function Home({
                   home={liveHomeSummary}
                   chromeState={live?.chrome ?? 'Unknown'}
                   paused={paused}
+                  canResume={!retrievalStatus}
+                  resumeDisabled={pauseDisabled}
+                  onResumeRetrieval={toggle}
                   selected={liveDocId}
                   choose={setLiveDocId}
                   viewAll={() => go('Activity')}
@@ -656,9 +714,9 @@ function Home({
           </>
         )}
       </main>
-      {liveSelectedEvent ? (
+      {isProduction && timeline && liveSelectedEvent ? (
         <LiveEventDetails entry={liveSelectedEvent} workspace={workspace} close={dismiss} />
-      ) : isProduction && liveSelectedDoc ? (
+      ) : isProduction && (home || browsing) && liveSelectedDoc ? (
         <LiveInspector
           key={`${liveSelectedDoc.selectionId}:${liveSelectedDoc.sha256 ?? ''}`}
           item={liveSelectedDoc}
@@ -668,28 +726,60 @@ function Home({
           workspace={workspace}
           close={dismiss}
         />
-      ) : entry ? (
+      ) : !isProduction && timeline && entry ? (
         <EventDetails entry={entry} close={dismiss} paused={paused} />
       ) : (
-        item && <Inspector preview={browsing} item={item} close={dismiss} />
+        !isProduction && (home || browsing) && item && (
+          <Inspector preview={browsing} item={item} close={dismiss} />
+        )
       )}
-      <dialog ref={dialog} aria-label={source ? 'Source preview' : 'Commands'}>
-        <header>
-          <h2>
-            {browser
+      <dialog
+        ref={dialog}
+        className={browser || source || helpNotice ? 'info-dialog' : 'commands-dialog'}
+        aria-label={
+          helpNotice
+            ? 'Setup guide'
+            : browser
               ? 'Brightspace'
               : source
-                ? (isProduction ? liveSelectedDoc?.name : item?.name)
-                : 'Commands'}
+                ? 'Source preview'
+                : 'Commands'
+        }
+        onClose={() => {
+          if (!skipRestoreFocusRef.current) {
+            const target = lastFocusRef.current;
+            if (target && document.contains(target)) {
+              requestAnimationFrame(() => target.focus());
+            }
+          }
+          skipRestoreFocusRef.current = false;
+        }}
+      >
+        <header>
+          <h2>
+            {helpNotice
+              ? 'Setup guide'
+              : browser
+                ? 'Brightspace'
+                : source
+                  ? (isProduction ? liveSelectedDoc?.name : item?.name)
+                  : 'Commands'}
           </h2>
-          <button aria-label="Close" onClick={() => dialog.current?.close()}>
+          <button aria-label="Close" title="Close (Esc)" onClick={() => closeDialog(true)}>
             <X />
           </button>
         </header>
-        {browser ? (
-          <p>Sample browser session. No live Brightspace page is opened.</p>
+        {helpNotice ? (
+          <div className="info-dialog-body">
+            <p>
+              Open the Brightspace Context setup guide in your browser:
+            </p>
+            <p className="mono">https://brightspace-context.khin101.chatgpt.site/setup/</p>
+          </div>
+        ) : browser ? (
+          <p className="info-dialog-body">Sample browser session. No live Brightspace page is opened.</p>
         ) : source ? (
-          <p>
+          <p className="info-dialog-body">
             {isProduction && liveSelectedDoc ? (
               <>
                 {liveSelectedDoc.courseTitle} › {liveSelectedDoc.moduleLabel}
@@ -706,31 +796,35 @@ function Home({
           </p>
         ) : (
           <>
-            <input
-              aria-label="Search files"
-              placeholder={
-                isProduction
-                  ? 'Search courses, modules, or files'
-                  : demo
-                    ? 'Search course outlines'
-                    : 'Search sample files or courses'
-              }
-              value={query}
-              onChange={(e) => search(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && (isProduction || demo))
-                  dialog.current?.querySelector<HTMLButtonElement>('.result')?.click();
-                if (e.key === 'Enter' && !isProduction && results.length) select(results[0].id);
-                if (e.key === 'ArrowDown')
-                  dialog.current?.querySelector<HTMLButtonElement>('.result')?.focus();
-              }}
-            />
+            <div className="command-input-wrap">
+              <input
+                aria-label="Search files"
+                placeholder={
+                  isProduction
+                    ? 'Search courses, modules, or files'
+                    : demo
+                      ? 'Search course outlines'
+                      : 'Search sample files or courses'
+                }
+                value={query}
+                onChange={(e) => search(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (isProduction || demo))
+                    dialog.current?.querySelector<HTMLButtonElement>('.result')?.click();
+                  if (e.key === 'Enter' && !isProduction && results.length) select(results[0].id);
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    dialog.current?.querySelector<HTMLButtonElement>('.result')?.focus();
+                  }
+                }}
+              />
+            </div>
             {isProduction && liveModel ? (
               <LiveCommandResults
                 model={liveModel}
                 query={query}
                 onPick={(picked) => {
-                  dialog.current?.close();
+                  closeDialog(false);
                   revealLive(
                     picked.selectionId,
                     picked.expandModuleIds,
@@ -739,7 +833,7 @@ function Home({
                 }}
               />
             ) : (
-              <>
+              <div className="command-results">
                 {results.map((f) => (
                   <button
                     className="result"
@@ -748,8 +842,11 @@ function Home({
                     onKeyDown={(e) => {
                       if (e.key === 'ArrowDown')
                         (e.currentTarget.nextElementSibling as HTMLElement)?.focus();
-                      if (e.key === 'ArrowUp')
-                        (e.currentTarget.previousElementSibling as HTMLElement)?.focus();
+                      if (e.key === 'ArrowUp') {
+                        const prev = e.currentTarget.previousElementSibling as HTMLElement | null;
+                        if (prev) prev.focus();
+                        else dialog.current?.querySelector('input')?.focus();
+                      }
                     }}
                   >
                     <Mark item={f} />
@@ -767,11 +864,14 @@ function Home({
                           onKeyDown={(e) => {
                             if (e.key === 'ArrowDown')
                               (e.currentTarget.nextElementSibling as HTMLElement)?.focus();
-                            if (e.key === 'ArrowUp')
-                              (e.currentTarget.previousElementSibling as HTMLElement)?.focus();
+                            if (e.key === 'ArrowUp') {
+                              const prev = e.currentTarget.previousElementSibling as HTMLElement | null;
+                              if (prev) prev.focus();
+                              else dialog.current?.querySelector('input')?.focus();
+                            }
                           }}
                           onClick={() => {
-                            dialog.current?.close();
+                            closeDialog(false);
                             go('Library');
                             requestAnimationFrame(() => {
                               const row = document.getElementById(
@@ -788,13 +888,15 @@ function Home({
                       )),
                   )
                 ) : (
-                  <>
-                    {!results.length && <p>No matching files</p>}
-                    <p>Sample data only. Use ↑ ↓ to navigate and Esc to dismiss.</p>
-                  </>
+                  !results.length && <p className="command-empty">No matching files</p>
                 )}
-              </>
+              </div>
             )}
+            <footer className="command-footer">
+              {isProduction
+                ? 'Use ↑ ↓ to navigate, Enter to open, and Esc to dismiss.'
+                : 'Sample data only. Use ↑ ↓ to navigate, Enter to open, and Esc to dismiss.'}
+            </footer>
           </>
         )}
       </dialog>

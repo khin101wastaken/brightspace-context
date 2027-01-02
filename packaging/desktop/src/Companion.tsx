@@ -328,7 +328,9 @@ export function CompanionPanel({
                       : 'Local demo · Session unknown'
                   : chrome === 'Unpaired'
                     ? 'Pair this browser to connect NYU Brightspace'
-                    : 'NYU · Brightspace session unknown'}
+                    : chrome === 'Disconnected'
+                      ? 'Open Chrome to retrieve course files'
+                      : "NYU · Brightspace access hasn't been verified yet."}
             </small>
           </div>
           {production && available && chrome !== 'Unpaired' && (

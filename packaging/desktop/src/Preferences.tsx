@@ -442,7 +442,7 @@ export function SettingsPage({
           )}
           {option(Copy, background)}
           {isolated && (
-            <div className="setting">
+            <div className="setting setting-meta">
               <small role="status">
                 {error ||
                   (!prefs.backgroundReady && 'Checking background mode…') ||

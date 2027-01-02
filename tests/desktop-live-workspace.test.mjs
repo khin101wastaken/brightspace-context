@@ -2,12 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildLibraryModel,
+  extensionOf,
   filterLibraryModel,
+  getSemesterOptions,
+  isCodeExtension,
+  pickSemester,
   searchWorkspace,
   projectActivity,
   filterActivity,
   deriveHomeSummary,
   reconcileSelection,
+  sanitizeUserMessage,
+  userFacingError,
+  userFacingNextAction,
   formatBytes,
   formatRelativeTime,
   dayBucket,
@@ -317,4 +324,150 @@ test('handles a representative larger catalog quickly without losing nested item
   assert.equal(finalized.some((r) => r.title === 'lecture-100.pdf'), false);
   assert.ok(finalized.some((r) => r.title === 'lecture-10.pdf' && r.courseId === '507'));
   assert.ok(Date.now() - started < 1000);
+});
+
+test('UI-01: selecting a discovered unsynced semester never falls back to another semester', () => {
+  const snapshot = sampleSnapshot();
+  snapshot.availableSemesters = [
+    { semesterId: '1001', title: 'Spring 2027' },
+    { semesterId: '1002', title: 'Summer 2027' },
+  ];
+  const options = getSemesterOptions(snapshot);
+  assert.deepEqual(options, [
+    { semesterId: '1001', title: 'Spring 2027', saved: true },
+    { semesterId: '1002', title: 'Summer 2027', saved: false },
+  ]);
+
+  // Discovered but unsynced semester must NOT fall back to Spring 2027 (1001).
+  assert.equal(pickSemester(snapshot, '1002'), null);
+  const unsyncedModel = buildLibraryModel(snapshot, '1002');
+  assert.equal(unsyncedModel.semester, null);
+  assert.equal(unsyncedModel.isUnsyncedSelection, true);
+  assert.deepEqual(unsyncedModel.selectedSemester, {
+    semesterId: '1002',
+    title: 'Summer 2027',
+    saved: false,
+    updatedAt: null,
+  });
+  assert.equal(unsyncedModel.courses.length, 0);
+  assert.equal(unsyncedModel.orphanCached.length, 0);
+  assert.equal(unsyncedModel.counts.courseCount, 0);
+  assert.equal(unsyncedModel.counts.documentCount, 0);
+  assert.equal(unsyncedModel.counts.cachedCount, 0);
+  assert.equal(reconcileSelection(unsyncedModel, '1001:201:document:101'), null);
+
+  const unsyncedHome = deriveHomeSummary(snapshot, unsyncedModel, [], NOW);
+  assert.equal(unsyncedHome.isUnsyncedSelection, true);
+  assert.equal(unsyncedHome.courseCount, 0);
+  assert.equal(unsyncedHome.cachedCount, 0);
+  assert.deepEqual(unsyncedHome.recentDocuments, []);
+
+  // Switching back restores the exact synced semester catalog.
+  const restored = buildLibraryModel(snapshot, '1001');
+  assert.equal(restored.isUnsyncedSelection, false);
+  assert.equal(restored.semester?.semesterId, '1001');
+  assert.equal(restored.counts.courseCount, 2);
+  assert.equal(restored.counts.cachedCount, 3);
+
+  // Unknown stale ID falls back to the first saved semester.
+  assert.equal(pickSemester(snapshot, '9999')?.semesterId, '1001');
+
+  // With no saved semesters and discovered terms present, default selection (null)
+  // resolves to the first discovered term as an explicit unsynced state (M2).
+  const discoveredOnly = {
+    ...snapshot,
+    semesters: [],
+    availableSemesters: [{ semesterId: '2001', title: 'Fall 2027' }],
+  };
+  const defaultUnsynced = buildLibraryModel(discoveredOnly, null);
+  assert.equal(defaultUnsynced.isUnsyncedSelection, true);
+  assert.equal(defaultUnsynced.semester, null);
+  assert.deepEqual(defaultUnsynced.selectedSemester, {
+    semesterId: '2001',
+    title: 'Fall 2027',
+    saved: false,
+    updatedAt: null,
+  });
+  assert.equal(defaultUnsynced.orphanCached.length, 0);
+  assert.equal(defaultUnsynced.counts.cachedCount, 0);
+});
+
+test('UI-04: file-type detection ignores numbered human titles and uses authoritative metadata', () => {
+  assert.equal(extensionOf({ extension: null, fileName: null, title: '1.1' }), '');
+  assert.equal(extensionOf({ extension: null, fileName: null, title: '1.2 VECTORS' }), '');
+  assert.equal(extensionOf({ extension: null, fileName: null, title: '2.3 PROJECTION EXAMPLE' }), '');
+  assert.equal(extensionOf({ extension: '2 vectors', fileName: null, title: 'bad' }), '');
+  assert.equal(extensionOf({ extension: '1', fileName: null, title: 'bad' }), '');
+  assert.equal(extensionOf({ extension: null, fileName: 'archive.7z', title: '1.2 Notes' }), '7z');
+  assert.equal(extensionOf({ extension: 'DOCX', fileName: null, title: '1.3 Guide' }), 'docx');
+  assert.equal(extensionOf({ extension: null, fileName: 'lecture.pdf', title: '1.1 Overview' }), 'pdf');
+
+  const snapshot = sampleSnapshot();
+  snapshot.semesters[0].courses[0].entries.push(
+    { key: 'document:901', id: '901', kind: 'document', title: '1.1', parentKey: null, order: 10, contentType: 'link', downloadable: false, locked: false, fileName: null, extension: null, cachedDocumentId: null },
+    { key: 'document:902', id: '902', kind: 'document', title: '1.2 VECTORS', parentKey: null, order: 11, contentType: 'link', downloadable: false, locked: false, fileName: null, extension: null, cachedDocumentId: null },
+    { key: 'document:903', id: '903', kind: 'document', title: '2.3 PROJECTION EXAMPLE', parentKey: null, order: 12, contentType: 'file', downloadable: false, locked: true, fileName: null, extension: null, cachedDocumentId: null },
+  );
+  const model = buildLibraryModel(snapshot);
+  assert.deepEqual(model.extensions, ['docx', 'md', 'pdf']);
+  assert.equal(filterLibraryModel(model, { ext: '__unknown__' }).totalMatches, 4);
+});
+
+test('UI-05: activity messages translate MCP tool instructions to user-facing copy', () => {
+  const snapshot = sampleSnapshot();
+  snapshot.requests.push({
+    requestId: 'r-mcp',
+    kind: 'document',
+    state: 'failed',
+    courseId: '201',
+    topicId: '102',
+    key: 'document:102',
+    title: 'Lab Notes',
+    code: 'ACCESS_DENIED',
+    error: 'Brightspace denied access to this document.',
+    nextAction: 'Retry request_document with retry: true after resolving the error.',
+    createdAt: NOW - 10_000,
+    updatedAt: NOW - 10_000,
+  });
+  snapshot.requests.push({
+    requestId: 'r-sync-mcp',
+    kind: 'catalog-sync',
+    scope: 'semester',
+    semesterId: '1001',
+    state: 'ready',
+    nextAction: 'Use list_courses or search_catalog to inspect the refreshed catalog.',
+    createdAt: NOW - 20_000,
+    updatedAt: NOW - 20_000,
+  });
+  const model = buildLibraryModel(snapshot);
+  const entries = projectActivity(snapshot, model, { paused: false, chromeConnected: false, now: NOW });
+  for (const entry of entries) {
+    assert.doesNotMatch(entry.nextAction || '', /request_document|request_assignment_attachment|request_catalog_sync|get_catalog_sync|list_courses|search_catalog|retry:\s*true|provider:demo/i);
+    assert.doesNotMatch(entry.error || '', /request_document|request_assignment_attachment|request_catalog_sync|get_catalog_sync|list_courses|search_catalog|retry:\s*true|provider:demo/i);
+  }
+  assert.equal(userFacingError('NEEDS_LOGIN', 'raw', { isSync: false }), 'Sign into Brightspace in Chrome, then retry.');
+  assert.equal(userFacingError('PAUSED', 'Model requests are paused in the extension.', { isSync: false }), 'Retrieval is paused. Resume retrieval to continue.');
+  assert.match(sanitizeUserMessage('Call request_document with retry: true'), /^Check the details and retry\./);
+  assert.match(sanitizeUserMessage('Retry with {"retry":true}'), /^Check the details and retry\./);
+  assert.match(sanitizeUserMessage('Use {"provider":"demo"}'), /^Check the details and retry\./);
+  assert.equal(sanitizeUserMessage('Brightspace returned HTTP 503.'), 'Brightspace returned HTTP 503.');
+  assert.equal(
+    userFacingNextAction({ kind: 'document', state: 'queued' }, { paused: true, chromeConnected: true }),
+    'Retrieval is paused. Resume retrieval to continue.',
+  );
+  assert.equal(
+    userFacingNextAction({ kind: 'document', state: 'queued' }, { paused: false, chromeConnected: false }),
+    'Open Chrome to retrieve course files. This request is saved.',
+  );
+});
+
+test('UI-06: code extension classifier separates monospace code from proportional prose', () => {
+  assert.equal(isCodeExtension('py'), true);
+  assert.equal(isCodeExtension('json'), true);
+  assert.equal(isCodeExtension('csv'), true);
+  assert.equal(isCodeExtension('docx'), false);
+  assert.equal(isCodeExtension('pdf'), false);
+  assert.equal(isCodeExtension('pptx'), false);
+  assert.equal(isCodeExtension('md'), false);
+  assert.equal(isCodeExtension('txt'), false);
 });

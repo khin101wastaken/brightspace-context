@@ -17,14 +17,42 @@ export const LIBRARY_STATUS_FILTERS = Object.freeze([
   { value: 'unsupported', label: 'Unavailable' },
 ]);
 
+export const UNKNOWN_EXTENSION = '__unknown__';
+
+// Valid file extensions contain at least one letter, matching authoritative metadata
+// from companion/workspace-view.js while rejecting numbered titles or spaced text.
+const VALID_EXT_RE = /^(?=[a-z0-9_+-]*[a-z])[a-z0-9][a-z0-9_+-]{0,19}$/i;
+
+const CODE_EXTENSIONS = new Set([
+  'c', 'cc', 'cjs', 'cpp', 'cs', 'css', 'csv', 'go', 'h', 'hpp', 'htm', 'html',
+  'ini', 'ipynb', 'java', 'js', 'json', 'jsx', 'kt', 'mjs', 'php', 'ps1', 'py',
+  'r', 'rb', 'rs', 'scss', 'sh', 'shtml', 'sql', 'svg', 'toml', 'ts', 'tsv',
+  'tsx', 'xhtml', 'xml', 'yaml', 'yml',
+]);
+
+const MCP_INSTRUCTION_RE =
+  /\b(?:request_document|request_assignment_attachment|request_catalog_sync|get_catalog_sync|list_courses|search_catalog)\b|["']?retry["']?\s*:\s*true\b|["']?provider["']?\s*:\s*["']?demo["']?(?=[\s,}]|$)/i;
+
+export function isCodeExtension(ext) {
+  if (typeof ext !== 'string') return false;
+  return CODE_EXTENSIONS.has(ext.trim().toLowerCase());
+}
+
 export function extensionOf(item) {
   if (!item) return '';
-  if (typeof item.extension === 'string' && item.extension.trim()) {
-    return item.extension.trim().toLowerCase();
+  if (typeof item.extension === 'string') {
+    const cleaned = item.extension.trim().toLowerCase();
+    if (cleaned && VALID_EXT_RE.test(cleaned)) return cleaned;
   }
-  const source = typeof item.fileName === 'string' && item.fileName ? item.fileName : item.title || item.name || '';
-  const dot = source.lastIndexOf('.');
-  return dot > 0 && dot < source.length - 1 ? source.slice(dot + 1).toLowerCase() : '';
+  if (typeof item.fileName === 'string' && item.fileName.trim()) {
+    const name = item.fileName.trim();
+    const dot = name.lastIndexOf('.');
+    if (dot > 0 && dot < name.length - 1) {
+      const candidate = name.slice(dot + 1).toLowerCase();
+      if (VALID_EXT_RE.test(candidate)) return candidate;
+    }
+  }
+  return '';
 }
 
 export function formatBytes(bytes) {
@@ -88,14 +116,29 @@ export function dayBucket(value, now = Date.now()) {
   return 'Earlier';
 }
 
+export function getSemesterOptions(snapshot) {
+  const saved = Array.isArray(snapshot?.semesters) ? snapshot.semesters : [];
+  const savedIds = new Set(saved.map((s) => s.semesterId));
+  const discovered = (Array.isArray(snapshot?.availableSemesters) ? snapshot.availableSemesters : []).filter(
+    (s) => s && typeof s.semesterId === 'string' && !savedIds.has(s.semesterId),
+  );
+  return [
+    ...saved.map((s) => ({ semesterId: s.semesterId, title: s.title, saved: true })),
+    ...discovered.map((s) => ({ semesterId: s.semesterId, title: s.title, saved: false })),
+  ];
+}
+
 export function pickSemester(snapshot, preferredSemesterId = null) {
   const semesters = Array.isArray(snapshot?.semesters) ? snapshot.semesters : [];
-  if (!semesters.length) return null;
+  const available = Array.isArray(snapshot?.availableSemesters) ? snapshot.availableSemesters : [];
   if (preferredSemesterId) {
-    const match = semesters.find((s) => s.semesterId === preferredSemesterId);
-    if (match) return match;
+    const savedMatch = semesters.find((s) => s.semesterId === preferredSemesterId);
+    if (savedMatch) return savedMatch;
+    // Never fall back to another saved semester when the user explicitly selects
+    // a discovered but unsynced term.
+    if (available.some((s) => s.semesterId === preferredSemesterId)) return null;
   }
-  return semesters[0];
+  return semesters[0] ?? null;
 }
 
 function buildModulePath(entry, byKey) {
@@ -127,7 +170,31 @@ function buildAncestorKeys(entry, byKey) {
  * @param {string | null} [preferredSemesterId]
  */
 export function buildLibraryModel(snapshot, preferredSemesterId = null) {
+  const semesterOptions = getSemesterOptions(snapshot);
   const semester = pickSemester(snapshot, preferredSemesterId);
+  const unsyncedOption = !semester
+    ? (preferredSemesterId
+        ? semesterOptions.find((opt) => opt.semesterId === preferredSemesterId && !opt.saved)
+        : null) ??
+      semesterOptions.find((opt) => !opt.saved) ??
+      null
+    : null;
+  const isUnsyncedSelection = Boolean(unsyncedOption);
+  const selectedSemester = semester
+    ? {
+        semesterId: semester.semesterId,
+        title: semester.title,
+        saved: true,
+        updatedAt: semester.updatedAt ?? null,
+      }
+    : unsyncedOption
+      ? {
+          semesterId: unsyncedOption.semesterId,
+          title: unsyncedOption.title,
+          saved: false,
+          updatedAt: null,
+        }
+      : null;
   const cachedDocuments = Array.isArray(snapshot?.cachedDocuments) ? snapshot.cachedDocuments : [];
   const cachedById = new Map(cachedDocuments.map((doc) => [doc.id, doc]));
   const matchedCachedIds = new Set();
@@ -205,7 +272,7 @@ export function buildLibraryModel(snapshot, preferredSemesterId = null) {
           fetchedAt: cached?.fetchedAt ?? null,
           lastModifiedAt: cached?.lastModifiedAt ?? entry.lastModifiedAt ?? null,
           sha256: cached?.sha256 ?? null,
-          extension: cached?.extension || entry.extension || extensionOf(entry),
+          extension: extensionOf(cached) || extensionOf(entry),
           mimeType: cached?.mimeType || entry.mimeType || null,
           textReadingSupported: cached ? Boolean(cached.textReadingSupported) : false,
           visualReadingSupported: cached ? Boolean(cached.visualReadingSupported) : false,
@@ -239,64 +306,71 @@ export function buildLibraryModel(snapshot, preferredSemesterId = null) {
   }
 
   const orphanCached = [];
-  for (const doc of cachedDocuments) {
-    if (matchedCachedIds.has(doc.id)) continue;
-    const selectionId = `cache:${doc.id}`;
-    const modulePath = Array.isArray(doc.modulePath) ? doc.modulePath : [];
-    const item = {
-      selectionId,
-      key: doc.assignmentId == null ? `document:${doc.topicId}` : null,
-      id: doc.id,
-      kind: 'document',
-      title: doc.title,
-      name: doc.fileName || doc.title,
-      fileName: doc.fileName || null,
-      parentKey: null,
-      order: 0,
-      courseId: doc.courseId,
-      courseTitle: doc.courseTitle || 'Cached documents',
-      modulePath,
-      moduleLabel: modulePath.length ? modulePath.join(' › ') : 'Cached outside current semester',
-      ancestorModuleIds: [],
-      contentType: doc.assignmentId == null ? 'file' : 'assignment',
-      locked: false,
-      downloadable: true,
-      availability: 'cached',
-      cachedDocumentId: doc.id,
-      cacheFresh: null,
-      bytes: doc.bytes,
-      sizeLabel: formatBytes(doc.bytes),
-      fetchedAt: doc.fetchedAt,
-      lastModifiedAt: doc.lastModifiedAt ?? null,
-      sha256: doc.sha256,
-      extension: doc.extension || extensionOf(doc),
-      mimeType: doc.mimeType || null,
-      textReadingSupported: Boolean(doc.textReadingSupported),
-      visualReadingSupported: Boolean(doc.visualReadingSupported),
-      imageUnit: doc.imageUnit ?? null,
-      sourcePathUrl: doc.sourcePathUrl || null,
-      orphan: true,
-      outlineStale: false,
-      outlineStatus: 'complete',
-    };
-    orphanCached.push(item);
-    allItemsById.set(selectionId, item);
-    cachedIdToSelection.set(doc.id, selectionId);
-    if (item.key && !courseKeyToSelection.has(`${doc.courseId}:${item.key}`)) {
-      courseKeyToSelection.set(`${doc.courseId}:${item.key}`, selectionId);
+  if (!isUnsyncedSelection) {
+    for (const doc of cachedDocuments) {
+      if (matchedCachedIds.has(doc.id)) continue;
+      const selectionId = `cache:${doc.id}`;
+      const modulePath = Array.isArray(doc.modulePath) ? doc.modulePath : [];
+      const item = {
+        selectionId,
+        key: doc.assignmentId == null ? `document:${doc.topicId}` : null,
+        id: doc.id,
+        kind: 'document',
+        title: doc.title,
+        name: doc.fileName || doc.title,
+        fileName: doc.fileName || null,
+        parentKey: null,
+        order: 0,
+        courseId: doc.courseId,
+        courseTitle: doc.courseTitle || 'Cached documents',
+        modulePath,
+        moduleLabel: modulePath.length ? modulePath.join(' › ') : 'Cached outside current semester',
+        ancestorModuleIds: [],
+        contentType: doc.assignmentId == null ? 'file' : 'assignment',
+        locked: false,
+        downloadable: true,
+        availability: 'cached',
+        cachedDocumentId: doc.id,
+        cacheFresh: null,
+        bytes: doc.bytes,
+        sizeLabel: formatBytes(doc.bytes),
+        fetchedAt: doc.fetchedAt,
+        lastModifiedAt: doc.lastModifiedAt ?? null,
+        sha256: doc.sha256,
+        extension: extensionOf(doc),
+        mimeType: doc.mimeType || null,
+        textReadingSupported: Boolean(doc.textReadingSupported),
+        visualReadingSupported: Boolean(doc.visualReadingSupported),
+        imageUnit: doc.imageUnit ?? null,
+        sourcePathUrl: doc.sourcePathUrl || null,
+        orphan: true,
+        outlineStale: false,
+        outlineStatus: 'complete',
+      };
+      orphanCached.push(item);
+      allItemsById.set(selectionId, item);
+      cachedIdToSelection.set(doc.id, selectionId);
+      if (item.key && !courseKeyToSelection.has(`${doc.courseId}:${item.key}`)) {
+        courseKeyToSelection.set(`${doc.courseId}:${item.key}`, selectionId);
+      }
     }
   }
 
+  const allItems = [...allItemsById.values()];
   const allExtensions = [
     ...new Set(
-      [...allItemsById.values()]
+      allItems
         .map((item) => extensionOf(item))
         .filter(Boolean),
     ),
   ].sort();
+  const hasUnknownType = allItems.some((item) => !extensionOf(item));
 
   return {
     semester,
+    selectedSemester,
+    semesterOptions,
+    isUnsyncedSelection,
     courses,
     orphanCached,
     allItemsById,
@@ -305,12 +379,13 @@ export function buildLibraryModel(snapshot, preferredSemesterId = null) {
     coursesById,
     modulesById,
     extensions: allExtensions,
+    hasUnknownType,
     counts: {
       courseCount: courses.length,
       completeCourseCount: courses.filter((c) => c.status === 'complete').length,
       documentCount,
-      cachedCount: cachedDocuments.length,
-      totalCachedBytes: snapshot?.stats?.usedBytes ?? null,
+      cachedCount: isUnsyncedSelection ? 0 : cachedDocuments.length,
+      totalCachedBytes: isUnsyncedSelection ? null : (snapshot?.stats?.usedBytes ?? null),
     },
   };
 }
@@ -375,7 +450,14 @@ export function filterLibraryModel(model, { query = '', ext = '', status = 'all'
     for (const item of course.items) {
       if (item.kind !== 'document') continue;
       if (allowedKeys && !allowedKeys.has(item.key)) continue;
-      if (normalizedExt && extensionOf(item) !== normalizedExt) continue;
+      if (normalizedExt) {
+        const itemExt = extensionOf(item);
+        if (normalizedExt === UNKNOWN_EXTENSION) {
+          if (itemExt) continue;
+        } else if (itemExt !== normalizedExt) {
+          continue;
+        }
+      }
       if (status !== 'all' && item.availability !== status) continue;
       visibleDocs.add(item.key);
       totalMatches += 1;
@@ -430,7 +512,14 @@ export function filterLibraryModel(model, { query = '', ext = '', status = 'all'
   }
 
   const orphanCached = model.orphanCached.filter((item) => {
-    if (normalizedExt && extensionOf(item) !== normalizedExt) return false;
+    if (normalizedExt) {
+      const itemExt = extensionOf(item);
+      if (normalizedExt === UNKNOWN_EXTENSION) {
+        if (itemExt) return false;
+      } else if (itemExt !== normalizedExt) {
+        return false;
+      }
+    }
     if (status !== 'all' && item.availability !== status) return false;
     if (!hasQuery) return true;
     return matchesSearchQuery(
@@ -565,13 +654,103 @@ export function resolveActivityTarget(job, model) {
   return null;
 }
 
+export function sanitizeUserMessage(text, fallback = 'Check the details and retry.') {
+  if (typeof text !== 'string') return null;
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  if (MCP_INSTRUCTION_RE.test(trimmed)) return fallback;
+  return trimmed;
+}
+
+export function userFacingError(code, fallbackError = null, { isSync = false } = {}) {
+  switch (code) {
+    case 'NEEDS_LOGIN':
+      return 'Sign into Brightspace in Chrome, then retry.';
+    case 'PAUSED':
+      return 'Retrieval is paused. Resume retrieval to continue.';
+    case 'CANCELLED':
+      return 'Cancelled. Retry if you still need this file.';
+    case 'ACCESS_DENIED':
+      return 'Brightspace denied access to this document. Check course access or rescan the semester.';
+    case 'TOO_LARGE':
+      return 'This file exceeds the local cache size limit.';
+    case 'INVALID_PDF':
+      return 'Brightspace returned data that is not a valid PDF file.';
+    case 'INVALID_FILE':
+      return 'Brightspace returned an invalid or mismatched Office document.';
+    case 'NETWORK_ERROR':
+      return 'Chrome could not download this file. Check your connection and Brightspace sign-in, then retry.';
+    case 'RATE_LIMITED':
+      return 'Brightspace is limiting requests. Wait about a minute, then retry syncing.';
+    case 'SYNC_FAILED':
+      return 'Sync did not finish. Previously saved course outlines remain available.';
+    case 'EXPIRED':
+      return 'This request expired after 24 hours. Retry to request it again.';
+    case 'EVICTED':
+      return 'This file is no longer in the local cache. Retrieve it again if needed.';
+    case 'CATALOG_CHANGED':
+      return 'This item changed since the last sync. Sync the semester, then retry.';
+    case 'UPDATE_EXTENSION':
+      return 'Reload or update the Chrome extension, then resume retrieval.';
+    case 'FAILED':
+      return isSync
+        ? 'Sync did not finish. Check your connection and try again.'
+        : 'Could not retrieve this file. Check your connection and try again.';
+    default:
+      return sanitizeUserMessage(
+        fallbackError,
+        isSync
+          ? 'Sync did not finish. Check your connection and try again.'
+          : 'Could not complete this request. Try again.',
+      );
+  }
+}
+
+export function userFacingNextAction(job, { paused = false, chromeConnected } = {}) {
+  if (!job) return null;
+  const isSync = job.kind === 'catalog-sync';
+  const connected = typeof chromeConnected === 'boolean' ? chromeConnected : job.workerConnected === true;
+  if (job.code === 'UPDATE_EXTENSION') {
+    return 'Reload or update the Chrome extension, then resume retrieval.';
+  }
+  if (job.code === 'CANCELLED') {
+    return 'Retry if you still need this file.';
+  }
+  if (job.state === 'needs_login') {
+    return 'Sign into Brightspace in Chrome, then retry.';
+  }
+  if (job.state === 'ready') {
+    return isSync ? 'Course outlines are up to date.' : 'Saved in your encrypted local cache.';
+  }
+  if (job.state === 'failed') {
+    return isSync
+      ? 'Review the error above, then try syncing again.'
+      : 'Review the error above, then retry.';
+  }
+  if (job.state === 'queued') {
+    if (paused) return 'Retrieval is paused. Resume retrieval to continue.';
+    if (!connected) return 'Open Chrome to retrieve course files. This request is saved.';
+    return isSync ? 'Waiting for Chrome to start syncing.' : 'Waiting for Chrome to retrieve this file.';
+  }
+  if (job.state === 'fetching') {
+    return isSync ? 'Syncing course outlines from Brightspace.' : 'Retrieving from Brightspace.';
+  }
+  return sanitizeUserMessage(job.nextAction, 'Check the details and retry.');
+}
+
 /**
  * @param {any} snapshot
  * @param {any} model
- * @param {{ paused?: boolean, now?: number }} [options]
+ * @param {{ paused?: boolean, chromeConnected?: boolean, now?: number }} [options]
  */
-export function projectActivity(snapshot, model, { paused = false, now = Date.now() } = {}) {
+export function projectActivity(snapshot, model, { paused = false, chromeConnected, now = Date.now() } = {}) {
   const requests = Array.isArray(snapshot?.requests) ? snapshot.requests : [];
+  const connected =
+    typeof chromeConnected === 'boolean'
+      ? chromeConnected
+      : typeof snapshot?.connected === 'boolean'
+        ? snapshot.connected
+        : undefined;
   return requests.map((job) => {
     const isSync = job.kind === 'catalog-sync';
     const status = statusOfJob(job, paused);
@@ -581,7 +760,7 @@ export function projectActivity(snapshot, model, { paused = false, now = Date.no
     const title = isSync
       ? job.scope === 'discovery'
         ? 'Semester discovery'
-        : `Catalog sync${job.semesterId ? ` · ${snapshot?.semesters?.find((s) => s.semesterId === job.semesterId)?.title || job.semesterId}` : ''}`
+        : `Catalog sync${job.semesterId ? ` · ${snapshot?.semesters?.find((s) => s.semesterId === job.semesterId)?.title || snapshot?.availableSemesters?.find((s) => s.semesterId === job.semesterId)?.title || job.semesterId}` : ''}`
       : job.fileName || job.title || 'Course document';
     const label = isSync
       ? status === 'Completed'
@@ -596,6 +775,10 @@ export function projectActivity(snapshot, model, { paused = false, now = Date.no
     const canRetry =
       job.state === 'failed' ||
       job.state === 'needs_login';
+    const error = job.error || (job.code && job.code !== 'CANCELLED' ? userFacingError(job.code, null, { isSync }) : null)
+      ? userFacingError(job.code, job.error, { isSync })
+      : null;
+    const nextAction = userFacingNextAction(job, { paused, chromeConnected: connected });
     return {
       id: job.requestId,
       kind: job.kind || 'document',
@@ -613,8 +796,8 @@ export function projectActivity(snapshot, model, { paused = false, now = Date.no
       createdAt: job.createdAt ?? null,
       updatedAt: job.updatedAt ?? null,
       code: job.code || null,
-      error: job.error || null,
-      nextAction: job.nextAction || null,
+      error,
+      nextAction,
       source: job.source || null,
       workerConnected: job.workerConnected === true,
       result: job.result || null,
@@ -645,7 +828,13 @@ export function filterActivity(entries, filter = 'All') {
  */
 export function deriveHomeSummary(snapshot, model, activityEntries = [], now = Date.now()) {
   const semester = model?.semester ?? null;
-  const cachedDocuments = Array.isArray(snapshot?.cachedDocuments) ? snapshot.cachedDocuments : [];
+  const isUnsyncedSelection = Boolean(model?.isUnsyncedSelection);
+  const selectedSemester = model?.selectedSemester ?? null;
+  const cachedDocuments = isUnsyncedSelection
+    ? []
+    : Array.isArray(snapshot?.cachedDocuments)
+      ? snapshot.cachedDocuments
+      : [];
   const recentDocuments = [...cachedDocuments]
     .sort((a, b) => (b.fetchedAt || 0) - (a.fetchedAt || 0))
     .slice(0, 6)
@@ -664,6 +853,8 @@ export function deriveHomeSummary(snapshot, model, activityEntries = [], now = D
 
   return {
     semester,
+    selectedSemester,
+    isUnsyncedSelection,
     courseCount: model?.counts.courseCount ?? 0,
     completeCourseCount: model?.counts.completeCourseCount ?? 0,
     cachedCount: model?.counts.cachedCount ?? 0,
