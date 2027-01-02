@@ -1,5 +1,44 @@
 # Brightspace Context · Engineering handoff
-**1 January 2027 · Phase 6 complete (`901bc6b`) · `0.10.1.11` installer ready (NOT installed) · `0.10.1.10` remains installed**
+**1 January 2027 · Phase 6.1 complete (`8f874fc`) · `0.10.1.12` installer ready (NOT installed) · `0.10.1.11` remains installed**
+
+## Phase 6.1 closeout & `0.10.1.12` hotfix candidate (`codex/tauri-desktop`)
+**Code & CI commit: `8f874fc` (`8f874fc80dbf6dcc2580a24c690d94a45de4199e`), pushed to `origin/codex/tauri-desktop`.** Scoped correctness hotfix (HF-01 through HF-06) complete; zero new dependencies, IPC endpoints, polling loops, or persistent schemas. Keep unattended orchestration parked pending [H01–H05](HELIUM-AUDIT-PLAN.md).
+
+- **Installed vs. prepared (explicit distinction):**
+  - **Currently installed (dogfooding, restored & running):** `0.10.1.11` (`901bc6b`), `%USERPROFILE%\BrightspaceContext\cache` untouched.
+  - **Prepared local candidate (NOT installed):** `0.10.1.12` (`8f874fc`, unsigned Windows x64 Tauri shell; Chrome extension remains `0.10.1.4`).
+- **Clean unsigned Windows `0.10.1.12` installer (`sourceCommit: 8f874fc80dbf6dcc2580a24c690d94a45de4199e`, `sourceDirty: false`):**
+  - Artifact: `dist/BrightspaceContext-0.10.1.12-windows-x64-setup.exe`
+  - SHA-256: `f30febb0bab0571423434e492d09c3073eb2e90dc29ee32616bb69f2c7adc06a`
+  - Payload: `.cache/windows-installer/0.10.1.12-cb3e1cb2-15cf-48b2-b3ea-19f5bc31cab2/payload` (bundled Node `22.23.4`, `desktopShell: tauri`, `extensionVersion: 0.10.1.4`).
+- **Rollback installer (`0.10.1.11`):**
+  - Artifact: `dist/BrightspaceContext-0.10.1.11-windows-x64-setup.exe`
+  - SHA-256: `f04275f2ede15f404904adcc76ab43c014acfb174fb60d512a5e1585b5dc01b6`
+  - Procedure: Quit `Brightspace Context` from the tray or `Settings → Quit`, run `BrightspaceContext-0.10.1.11-windows-x64-setup.exe` (preserves `%USERPROFILE%\BrightspaceContext\cache` and vault files), restart open MCP/Codex clients if needed, and reopen `Brightspace Context`. (`0.10.1.10` SHA-256 `7a035c51...` also remains retained.)
+- **Completed correctness fixes (HF-01 – HF-06):**
+  - **HF-01 (P1):** Fixed inverted boolean in `packaging/desktop/src-tauri/src/production.rs` `parse_retrieval_from_status()` (`.map(|enabled| !enabled)`), matching frontend `paused` semantics and existing `parse_retrieval_reply()` write path. Added 9 Rust unit assertions (proved failing on `HEAD`: `Ok(Some(true))` vs `Ok(Some(false))`).
+  - **HF-02 (P1):** Added `reconcileConnectionState()` (`live-workspace.mjs`), `snapshotStartedAt` (`useWorkspace.ts`), and `resultStartedAtRef` (`Companion.tsx`) so Chrome connection state reconciles automatically from the existing `workspace_snapshot` poll (and recovers from transient `getStatus()` errors on strictly newer snapshots) with no new polling loop, no repeated Codex/pairing checks, and manual **Check connections** refreshing both.
+  - **HF-03 (P2):** Fixed Library `ArrowDown`/`ArrowUp` handler in `main.tsx` to traverse visible `button.folder` and `button.item` rows using `document.activeElement` as origin and moving focus + `scrollIntoView` without opening Details (Enter activates).
+  - **HF-04 (P2):** Separated `liveHomeEventId` from `liveDocId`, gave Home activity rows unique `home-ev-${ev.id}` DOM IDs, highlighted only the clicked event, added concise `detailText` (`reason · when`) distinguishing repeated attempts, and separated hover vs selected styling.
+  - **HF-05 (P2):** Updated `revealLive()` and `LiveLibrary` (`#orphan-cached-group` with `tabIndex={-1}`) to clear filters, confirm the target row exists before announcing success, fall back to `#orphan-cached-group`, and show explicit unavailable notices when missing.
+  - **HF-06 (P2, bounded):** Sanitized `actionError` (`useWorkspace.ts`) and `course.error` (`LiveLibrary`), explained disabled sync when paused, and widened `.reader-text-stage` to `min(100%, 960px)` with `16.5px / 1.65` prose and `14.5px / 1.55` code.
+- **Codex review status (`1/1` spent, closed — do not re-review):**
+  - Record: `.cache/reviews/phase6_1_hotfix.json` (`gpt-6.3-astra` medium, cold read-only, 35,045-byte diff SHA-256 `2295896e35813f0770dbbda492bde18a0789dff138da96dcc3d96a7f40d0d5eb`).
+  - Verdict: **`HOLD`** (0 High, 2 Medium: HF-02 error-state recovery, HF-05 unverified orphan reveal notice).
+  - **1/1 targeted repair applied and verified locally** (HF-02 now restores Chrome indicator from strictly newer valid snapshots while preserving companion error; HF-05 verifies target DOM existence before announcing and falls back to `#orphan-cached-group`).
+- **CI, checks & real production acceptance on `8f874fc`:**
+  - GitHub Actions `Checks` (`53251105436`, **2m39s**): **passed**.
+  - GitHub Actions `macOS installer preview` (`53251105491`, **1m19s**): **passed**.
+  - `npm run check`, `npm run quality`, `git diff --check`: **passed**.
+  - Root `npm test`: **417/417 passed**.
+  - Desktop `npm --prefix packaging/desktop test`: **126/126 passed** (includes HF-02 & HF-04 tests).
+  - Desktop `npm --prefix packaging/desktop run build` & `test:ui`: **4/4 viewports passed** (`1586`, `1101`, `710`, `360`).
+  - Live-mode Playwright (`verify-hf.mjs`, `verify-ui06.mjs`): **all HF-02..HF-05 and Phase 6 probes green, 0 errors, 0 overflow**.
+  - Rust `cargo test --offline` (MSVC): **18/18 passed** (including 9 new HF-01 assertions).
+  - `node scripts/smoke-windows.js`: **passed** (10s, exit `0`).
+  - **Real packaged production acceptance (`0.10.1.12` exe → real Rust bridge → bundled Node companion → real paired `/v1/worker` + `/v1/retrieval-control` WS peer, disposable profile):** **ALL 17 STEPS PASSED (exit `0`)** — cold start paired & disconnected → auto `Disconnected` → auto `Connected` without clicking `Check connections` → `automaticRetrieval=true` displays running (`Pause switch = Off`) → Pause persisted across ≥3 polling cycles (`8s`) → Resume persisted across ≥3 polling cycles (`8s`) → all 5 screens consistent → clean `Quit` (`exit 0`) → restart auto-reconciled `Connected` + `Running`. Installed companion restored (`running: True`).
+- **Remaining manual check:**
+  - Real signed-in Chrome extension + live NYU dogfooding after installing `0.10.1.12` (confirm pause/resume, startup reconnect without `Check connections`, Library arrow nav, repeated Home events, orphan `Show in Library`, and widened DOCX/PDF text reader).
 
 ## Phase 6 closeout & `0.10.1.11` candidate (`codex/tauri-desktop`)
 **Code & CI commit: `901bc6b` (`901bc6bf4943426b1444c35e74f6512d2a150338`), pushed to `origin/codex/tauri-desktop`.** Refinement milestone (UI-01 through UI-08) complete; zero new dependencies, IPC endpoints, backend services, or persistent schemas. Keep unattended orchestration parked pending [H01–H05](HELIUM-AUDIT-PLAN.md).
