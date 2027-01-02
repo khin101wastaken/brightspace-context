@@ -100,6 +100,9 @@ fn main() -> std::process::ExitCode {
             status::set_analytics, status::set_exports, status::set_sync_schedule, status::check_update,
             status::startup_state, status::set_startup, status::open_setup_guide,
             status::pairing_code, status::codex_registration,
+            status::workspace_snapshot, status::workspace_sync,
+            status::workspace_request_action, status::workspace_cancel_request,
+            status::workspace_preview,
             lifecycle::background_state, lifecycle::set_background, lifecycle::quit_preview
         ])
         .build(tauri::generate_context!())

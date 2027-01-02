@@ -104,10 +104,29 @@ export async function openRequests(directory,{catalog,cache,notify=()=>{},worker
     const job={...(metadata.assignmentId!=null?{kind:'assignment-attachment'}:{}),requestId:randomUUID(),documentId:lookup.id,metadata,state:'queued',createdAt:now(),updatedAt:now()};
     jobs.push(job);emit('retrieval.queued',{...fields(job),workerConnected:workerConnected()});signal();return present(job);
   }
+  const presentWorkspace=job=>{
+    const base=present(job);
+    if(isSync(job)) return base;
+    return {
+      ...base,
+      kind:job.kind || 'document',
+      topicId:job.metadata.topicId,
+      key:job.metadata.assignmentId==null?`document:${job.metadata.topicId}`:null,
+      assignmentId:job.metadata.assignmentId ?? null,
+      courseTitle:job.metadata.courseTitle,
+      modulePath:Array.isArray(job.metadata.modulePath)?job.metadata.modulePath:[],
+      fileName:job.metadata.fileName || null,
+      extension:job.metadata.extension || null,
+    };
+  };
   return {
     pendingDocuments:()=>serial(async()=>{
       prune();
       return jobs.filter(job=>!isSync(job) && (active(job) || job.state==='needs_login')).map(present);
+    }),
+    list:()=>serial(async()=>{
+      prune();
+      return [...jobs].reverse().map(presentWorkspace);
     }),
     cancelDocument:requestId=>serial(async()=>{
       prune();

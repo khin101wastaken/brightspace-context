@@ -267,6 +267,114 @@ pub async fn codex_registration(
 }
 
 #[tauri::command]
+pub async fn workspace_snapshot(bridge: tauri::State<'_, Bridge>) -> Result<serde_json::Value, &'static str> {
+    if !bridge.production() {
+        return Err("unavailable");
+    }
+    #[cfg(windows)]
+    {
+        let owner = Arc::clone(bridge.owner.as_ref().ok_or("unavailable")?);
+        return tauri::async_runtime::spawn_blocking(move || owner.workspace_snapshot())
+            .await
+            .map_err(|_| "unavailable")?;
+    }
+    #[cfg(not(windows))]
+    Err("unavailable")
+}
+
+#[tauri::command]
+pub async fn workspace_sync(
+    bridge: tauri::State<'_, Bridge>,
+    semester_id: Option<String>,
+    retry: bool,
+) -> Result<serde_json::Value, String> {
+    if !bridge.production() {
+        return Err("unavailable".into());
+    }
+    #[cfg(windows)]
+    {
+        let owner = Arc::clone(bridge.owner.as_ref().ok_or_else(|| "unavailable".to_string())?);
+        return tauri::async_runtime::spawn_blocking(move || {
+            owner.workspace_sync(semester_id.as_deref(), retry)
+        })
+        .await
+        .map_err(|_| "unavailable".to_string())?;
+    }
+    #[cfg(not(windows))]
+    Err("unavailable".into())
+}
+
+#[tauri::command]
+pub async fn workspace_request_action(
+    bridge: tauri::State<'_, Bridge>,
+    action: String,
+    course_id: Option<String>,
+    key: Option<String>,
+) -> Result<serde_json::Value, String> {
+    if !bridge.production() {
+        return Err("unavailable".into());
+    }
+    #[cfg(windows)]
+    {
+        let owner = Arc::clone(bridge.owner.as_ref().ok_or_else(|| "unavailable".to_string())?);
+        return tauri::async_runtime::spawn_blocking(move || {
+            owner.workspace_request_action(&action, course_id.as_deref(), key.as_deref())
+        })
+        .await
+        .map_err(|_| "unavailable".to_string())?;
+    }
+    #[cfg(not(windows))]
+    Err("unavailable".into())
+}
+
+#[tauri::command]
+pub async fn workspace_cancel_request(
+    bridge: tauri::State<'_, Bridge>,
+    request_id: String,
+) -> Result<bool, String> {
+    if !bridge.production() {
+        return Err("unavailable".into());
+    }
+    #[cfg(windows)]
+    {
+        let owner = Arc::clone(bridge.owner.as_ref().ok_or_else(|| "unavailable".to_string())?);
+        return tauri::async_runtime::spawn_blocking(move || {
+            owner.workspace_cancel_request(&request_id)
+        })
+        .await
+        .map_err(|_| "unavailable".to_string())?;
+    }
+    #[cfg(not(windows))]
+    Err("unavailable".into())
+}
+
+#[tauri::command]
+pub async fn workspace_preview(
+    bridge: tauri::State<'_, Bridge>,
+    id: String,
+    mode: String,
+    page: Option<u32>,
+    offset: Option<u32>,
+    limit: Option<u32>,
+    sha256: Option<String>,
+) -> Result<serde_json::Value, String> {
+    if !bridge.production() {
+        return Err("unavailable".into());
+    }
+    #[cfg(windows)]
+    {
+        let owner = Arc::clone(bridge.owner.as_ref().ok_or_else(|| "unavailable".to_string())?);
+        return tauri::async_runtime::spawn_blocking(move || {
+            owner.workspace_preview(&id, &mode, page, offset, limit, sha256.as_deref())
+        })
+        .await
+        .map_err(|_| "unavailable".to_string())?;
+    }
+    #[cfg(not(windows))]
+    Err("unavailable".into())
+}
+
+#[tauri::command]
 pub async fn demo_registration(bridge: tauri::State<'_, Bridge>, register: bool) -> Result<&'static str, &'static str> {
     let input = Arc::clone(bridge.channel.as_ref().ok_or("unavailable")?);
     tauri::async_runtime::spawn_blocking(move || {

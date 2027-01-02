@@ -468,7 +468,7 @@ export function CompanionPanel({
         {demo
           ? 'Use Home to sync the demo semester.'
           : production
-            ? 'Integrations and Settings use the local companion. Home, Library and Activity show sample data.'
+            ? 'Home, Library, Activity, Integrations and Settings use the local companion.'
             : 'Course data and settings are samples.'}
       </p>
     </article>

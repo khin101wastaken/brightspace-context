@@ -12,10 +12,26 @@ const assets=new Map([
   ['/manage/icon.png',['../../extension/icons/icon-48.png','image/png']],
 ]);
 
-export function createManagement({token,directory,pairingCode,getScope,connected,browserPaired,automaticRetrieval,changeRetrieval,revoke,getAnalytics,getExportsEnabled,setExportsEnabled,exportTtlMs,getSyncSchedule,setSyncSchedule,getSemesters,port}) {
+export function createManagement({token,directory,pairingCode,getScope,connected,browserPaired,automaticRetrieval,changeRetrieval,revoke,getAnalytics,getExportsEnabled,setExportsEnabled,exportTtlMs,getSyncSchedule,setSyncSchedule,getSemesters,getWorkspace,previewDocument,port}) {
   if(typeof token!=='string' || !/^[a-f0-9]{64}$/.test(token)) throw new Error('Invalid management token.');
   const expected=Buffer.from('Bearer '+token);
   let register,checkCodex;
+  const readJsonBody=async(req,limit)=>{
+    if(req.headers['content-type']!=='application/json') return {errorStatus:400,error:'Invalid request content type.'};
+    const chunks=[];let length=0;
+    for await(const chunk of req) {
+      length+=chunk.length;
+      if(length>limit) return {errorStatus:413,error:'Request is too large.'};
+      chunks.push(chunk);
+    }
+    try {return {value:JSON.parse(Buffer.concat(chunks).toString('utf8'))};}
+    catch {return {errorStatus:400,error:'Invalid JSON request.'};}
+  };
+  const readLibraryParam=url=>{
+    for(const key of url.searchParams.keys()) if(key!=='library') return null;
+    const provider=url.searchParams.get('library') || 'nyu';
+    return ['nyu','demo'].includes(provider)?provider:null;
+  };
   return async function manage(req,res,url) {
     const send=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
     res.setHeader('Cache-Control','no-store');
@@ -94,9 +110,80 @@ export function createManagement({token,directory,pairingCode,getScope,connected
         return send(status,{error:error?.message || 'Could not update automatic sync schedule.',...(code?{code}:{})});
       }
     }
+    if(req.method==='POST' && url.pathname==='/manage/api/workspace/sync') {
+      const provider=readLibraryParam(url);
+      if(!provider) return send(400,{error:'Unknown library.'});
+      const parsed=await readJsonBody(req,256);
+      if(parsed.errorStatus) return send(parsed.errorStatus,{error:parsed.error});
+      const value=parsed.value;
+      if(!value || typeof value!=='object' || Array.isArray(value) || Object.keys(value).some(key=>!['semesterId','retry'].includes(key)))
+        return send(400,{error:'Invalid sync request.'});
+      if(value.semesterId!==undefined && value.semesterId!==null && (typeof value.semesterId!=='string' || !/^\d{1,64}$/.test(value.semesterId)))
+        return send(400,{error:'Expected a numeric semesterId or null.'});
+      if(value.retry!==undefined && typeof value.retry!=='boolean')
+        return send(400,{error:'Expected a boolean retry flag.'});
+      const {requests}=getScope(provider);
+      if(typeof requests?.syncRequest!=='function') return send(503,{error:'Catalog sync is unavailable.'});
+      try {
+        const args={...(value.semesterId!=null?{semesterId:value.semesterId}:{}),...(value.retry!==undefined?{retry:value.retry}:{})};
+        return send(200,await requests.syncRequest(args));
+      } catch(error) {
+        return send(409,{error:error?.message || 'Could not queue catalog sync.'});
+      }
+    }
+    if(req.method==='POST' && url.pathname==='/manage/api/workspace/requests') {
+      const provider=readLibraryParam(url);
+      if(!provider) return send(400,{error:'Unknown library.'});
+      const parsed=await readJsonBody(req,256);
+      if(parsed.errorStatus) return send(parsed.errorStatus,{error:parsed.error});
+      const value=parsed.value;
+      if(!value || typeof value!=='object' || Array.isArray(value) || !['request','retry','retry-login'].includes(value.action))
+        return send(400,{error:'Invalid request action.'});
+      const {requests}=getScope(provider);
+      if(value.action==='retry-login') {
+        if(Object.keys(value).length!==1 || typeof requests?.retryLogin!=='function')
+          return send(value.action==='retry-login' && Object.keys(value).length!==1?400:503,{error:'Could not retry sign-in requests.'});
+        try {return send(200,await requests.retryLogin());}
+        catch(error) {return send(409,{error:error?.message || 'Could not retry sign-in requests.'});}
+      }
+      if(Object.keys(value).some(key=>!['action','courseId','key'].includes(key)) || typeof value.courseId!=='string' || !/^\d{1,64}$/.test(value.courseId) || typeof value.key!=='string' || !/^document:\d{1,64}$/.test(value.key))
+        return send(400,{error:'Valid courseId and document key are required.'});
+      if(typeof requests?.request!=='function') return send(503,{error:'Document requests are unavailable.'});
+      try {return send(200,await requests.request({courseId:value.courseId,key:value.key,retry:value.action==='retry'}));}
+      catch(error) {return send(409,{error:error?.message || 'Could not queue document request.'});}
+    }
+    if(req.method==='POST' && url.pathname==='/manage/api/workspace/preview') {
+      const provider=readLibraryParam(url);
+      if(!provider) return send(400,{error:'Unknown library.'});
+      const parsed=await readJsonBody(req,512);
+      if(parsed.errorStatus) return send(parsed.errorStatus,{error:parsed.error});
+      const value=parsed.value;
+      if(!value || typeof value!=='object' || Array.isArray(value) || Object.keys(value).some(key=>!['id','mode','page','offset','limit','sha256'].includes(key)))
+        return send(400,{error:'Invalid preview request.'});
+      if(!previewDocument) return send(503,{error:'Document preview is unavailable.'});
+      try {
+        return send(200,await previewDocument(provider,value));
+      } catch(error) {
+        const status=Number.isInteger(error?.status)?error.status:400;
+        const code=Number.isInteger(error?.status) && typeof error?.code==='string'?error.code:undefined;
+        return send(status,{error:error?.message || 'Could not preview document.',...(code?{code}:{})});
+      }
+    }
     const provider=url.searchParams.get('library') || 'nyu';
     if(!['nyu','demo'].includes(provider)) return send(400,{error:'Unknown library.'});
     const {cache,requests}=getScope(provider);
+    if(req.method==='GET' && url.pathname==='/manage/api/workspace') {
+      if(!readLibraryParam(url)) return send(400,{error:'Unknown library.'});
+      if(!getWorkspace) return send(503,{error:'Workspace data is unavailable.'});
+      try {
+        const snapshot=await getWorkspace(provider);
+        const body=JSON.stringify(snapshot);
+        if(Buffer.byteLength(body,'utf8')>8*1024*1024) return send(413,{error:'Workspace response exceeds size limit.'});
+        res.writeHead(200,{'Content-Type':'application/json'});
+        return res.end(body);
+      }
+      catch(error) {return send(500,{error:error?.message || 'Could not load workspace data.'});}
+    }
     if(req.method==='GET' && url.pathname==='/manage/api/status') {
       const [stats,documents,pending,semesters]=await Promise.all([cache.stats(),cache.list(),requests.pendingDocuments(),provider==='nyu' && getSemesters?getSemesters():Promise.resolve([])]);
       const isConnected=connected(provider);

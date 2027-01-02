@@ -9,6 +9,8 @@ use std::{
 
 pub const SETUP_URL: &str = "https://brightspace-context.khin101.chatgpt.site/setup/";
 pub const MAX_BODY_BYTES: usize = 262_144;
+pub const MAX_WORKSPACE_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_PREVIEW_BYTES: usize = 4 * 1024 * 1024;
 pub const STARTUP_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const MAX_BG_BYTES: usize = 256;
 const BG_FILE: &str = "background.json";
@@ -351,14 +353,23 @@ pub fn build_management_request(
     Ok(out.into_bytes())
 }
 
+#[cfg(test)]
 pub fn parse_http_json_response(raw: &[u8]) -> Result<(u16, Vec<u8>), &'static str> {
+    parse_http_json_response_with_limit(raw, MAX_BODY_BYTES, false)
+}
+
+pub fn parse_http_json_response_with_limit(
+    raw: &[u8],
+    max_body_bytes: usize,
+    allow_error_status: bool,
+) -> Result<(u16, Vec<u8>), &'static str> {
     let split = raw
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
         .ok_or("invalid")?;
     let header_bytes = &raw[..split];
     let body = &raw[split + 4..];
-    if body.len() > MAX_BODY_BYTES {
+    if body.len() > max_body_bytes {
         return Err("invalid");
     }
     let header_text = std::str::from_utf8(header_bytes).map_err(|_| "invalid")?;
@@ -396,7 +407,7 @@ pub fn parse_http_json_response(raw: &[u8]) -> Result<(u16, Vec<u8>), &'static s
                 return Err("invalid");
             }
             let len: usize = val.parse().map_err(|_| "invalid")?;
-            if len > MAX_BODY_BYTES {
+            if len > max_body_bytes {
                 return Err("invalid");
             }
             content_length = Some(len);
@@ -405,7 +416,7 @@ pub fn parse_http_json_response(raw: &[u8]) -> Result<(u16, Vec<u8>), &'static s
     if matches!(status, 401 | 403) {
         return Err("unauthorized");
     }
-    if status != 200 {
+    if status != 200 && !allow_error_status {
         return Err("unavailable");
     }
     if !content_type_ok {
@@ -417,6 +428,176 @@ pub fn parse_http_json_response(raw: &[u8]) -> Result<(u16, Vec<u8>), &'static s
         }
     }
     Ok((status, body.to_vec()))
+}
+
+pub fn is_valid_hex64(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+pub fn is_valid_uuid(value: &str) -> bool {
+    if value.len() != 36 {
+        return false;
+    }
+    for (idx, b) in value.bytes().enumerate() {
+        if matches!(idx, 8 | 13 | 18 | 23) {
+            if b != b'-' {
+                return false;
+            }
+        } else if !matches!(b, b'0'..=b'9' | b'a'..=b'f') {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn is_valid_document_key(value: &str) -> bool {
+    value
+        .strip_prefix("document:")
+        .is_some_and(is_valid_semester_id)
+}
+
+pub fn extract_error_message(body: &[u8], fallback: &str) -> String {
+    if let Ok(val) = serde_json::from_slice::<serde_json::Value>(body) {
+        if let Some(msg) = val.as_object().and_then(|o| o.get("error")).and_then(serde_json::Value::as_str) {
+            let cleaned: String = clean_message(msg).chars().take(240).collect();
+            if !cleaned.is_empty() {
+                return cleaned;
+            }
+        }
+    }
+    fallback.to_string()
+}
+
+pub fn validate_workspace_snapshot(body: &[u8]) -> Result<serde_json::Value, &'static str> {
+    let val: serde_json::Value = serde_json::from_slice(body).map_err(|_| "invalid")?;
+    let obj = val.as_object().ok_or("invalid")?;
+    if obj.get("provider").and_then(serde_json::Value::as_str) != Some("nyu") {
+        return Err("invalid");
+    }
+    let state = obj.get("connectionState").and_then(serde_json::Value::as_str).ok_or("invalid")?;
+    let connected = obj.get("connected").and_then(serde_json::Value::as_bool).ok_or("invalid")?;
+    let matches = (state == "connected" && connected)
+        || (matches!(state, "disconnected" | "unpaired") && !connected);
+    if !matches {
+        return Err("invalid");
+    }
+    for forbidden in ["pairingCode", "managementToken", "token", "credential", "storageKey"] {
+        if obj.contains_key(forbidden) {
+            return Err("invalid");
+        }
+    }
+    let semesters = obj.get("semesters").and_then(serde_json::Value::as_array).ok_or("invalid")?;
+    let cached = obj.get("cachedDocuments").and_then(serde_json::Value::as_array).ok_or("invalid")?;
+    let requests = obj.get("requests").and_then(serde_json::Value::as_array).ok_or("invalid")?;
+    if semesters.len() > 200 || cached.len() > 5000 || requests.len() > 100 {
+        return Err("invalid");
+    }
+    Ok(val)
+}
+
+pub fn validate_workspace_preview(body: &[u8]) -> Result<serde_json::Value, &'static str> {
+    let val: serde_json::Value = serde_json::from_slice(body).map_err(|_| "invalid")?;
+    let obj = val.as_object().ok_or("invalid")?;
+    if obj.get("temporaryFileCreated").and_then(serde_json::Value::as_bool) != Some(false) {
+        return Err("invalid");
+    }
+    match obj.get("kind").and_then(serde_json::Value::as_str) {
+        Some("image") => {
+            let mime = obj.get("mimeType").and_then(serde_json::Value::as_str);
+            let data_url = obj.get("dataUrl").and_then(serde_json::Value::as_str);
+            let width = obj.get("width").and_then(serde_json::Value::as_u64).unwrap_or(0);
+            let height = obj.get("height").and_then(serde_json::Value::as_u64).unwrap_or(0);
+            if mime != Some("image/png")
+                || !data_url.is_some_and(|u| u.starts_with("data:image/png;base64,"))
+                || width == 0
+                || height == 0
+            {
+                return Err("invalid");
+            }
+            Ok(val)
+        }
+        Some("text") => {
+            if !obj.get("text").is_some_and(serde_json::Value::is_string)
+                || !obj.get("hasMore").is_some_and(serde_json::Value::is_boolean)
+            {
+                return Err("invalid");
+            }
+            Ok(val)
+        }
+        _ => Err("invalid"),
+    }
+}
+
+pub fn build_workspace_request_body(
+    action: &str,
+    course_id: Option<&str>,
+    key: Option<&str>,
+) -> Result<String, &'static str> {
+    match action {
+        "retry-login" => {
+            if course_id.is_some() || key.is_some() {
+                return Err("invalid");
+            }
+            Ok(r#"{"action":"retry-login"}"#.to_string())
+        }
+        "request" | "retry" => {
+            let cid = course_id.filter(|s| is_valid_semester_id(s)).ok_or("invalid")?;
+            let dkey = key.filter(|s| is_valid_document_key(s)).ok_or("invalid")?;
+            Ok(format!(r#"{{"action":"{action}","courseId":"{cid}","key":"{dkey}"}}"#))
+        }
+        _ => Err("invalid"),
+    }
+}
+
+pub fn build_workspace_preview_body(
+    id: &str,
+    mode: &str,
+    page: Option<u32>,
+    offset: Option<u32>,
+    limit: Option<u32>,
+    sha256: Option<&str>,
+) -> Result<String, &'static str> {
+    if !is_valid_hex64(id) || !matches!(mode, "image" | "text") {
+        return Err("invalid");
+    }
+    if let Some(sha) = sha256 {
+        if !is_valid_hex64(sha) {
+            return Err("invalid");
+        }
+    }
+    let mut obj = serde_json::Map::new();
+    obj.insert("id".into(), serde_json::Value::String(id.into()));
+    obj.insert("mode".into(), serde_json::Value::String(mode.into()));
+    if let Some(sha) = sha256 {
+        obj.insert("sha256".into(), serde_json::Value::String(sha.into()));
+    }
+    if mode == "image" {
+        if offset.is_some() || limit.is_some() {
+            return Err("invalid");
+        }
+        let p = page.unwrap_or(1);
+        if !(1..=500).contains(&p) {
+            return Err("invalid");
+        }
+        obj.insert("page".into(), serde_json::Value::Number(p.into()));
+    } else {
+        if page.is_some() {
+            return Err("invalid");
+        }
+        if let Some(o) = offset {
+            if o > 10_000_000 {
+                return Err("invalid");
+            }
+            obj.insert("offset".into(), serde_json::Value::Number(o.into()));
+        }
+        if let Some(l) = limit {
+            if !(1..=12_000).contains(&l) {
+                return Err("invalid");
+            }
+            obj.insert("limit".into(), serde_json::Value::Number(l.into()));
+        }
+    }
+    serde_json::to_string(&serde_json::Value::Object(obj)).map_err(|_| "invalid")
 }
 
 fn clean_message(text: &str) -> String {
@@ -1106,6 +1287,19 @@ pub mod win32 {
         }
 
         fn send_json(&self, method: &str, path: &str, body: Option<&str>, timeout: Duration) -> Result<Vec<u8>, &'static str> {
+            let (_, payload) = self.send_json_with_limit(method, path, body, timeout, MAX_BODY_BYTES, false)?;
+            Ok(payload)
+        }
+
+        fn send_json_with_limit(
+            &self,
+            method: &str,
+            path: &str,
+            body: Option<&str>,
+            timeout: Duration,
+            max_body_bytes: usize,
+            allow_error_status: bool,
+        ) -> Result<(u16, Vec<u8>), &'static str> {
             let port = self.ready.wait_port(STARTUP_WAIT_TIMEOUT)?;
             let req = build_management_request(method, path, port, &self.token, body)?;
             let addr = SocketAddr::from(([127, 0, 0, 1], port));
@@ -1115,7 +1309,7 @@ pub mod win32 {
             stream.write_all(&req).map_err(|_| "unavailable")?;
             let mut raw = Vec::new();
             let mut buf = [0u8; 8192];
-            let max_total = MAX_BODY_BYTES + 16_384;
+            let max_total = max_body_bytes + 16_384;
             loop {
                 match stream.read(&mut buf) {
                     Ok(0) => break,
@@ -1128,8 +1322,115 @@ pub mod win32 {
                     Err(_) => return Err("unavailable"),
                 }
             }
-            let (_, payload) = parse_http_json_response(&raw)?;
-            Ok(payload)
+            parse_http_json_response_with_limit(&raw, max_body_bytes, allow_error_status)
+        }
+
+        pub fn workspace_snapshot(&self) -> Result<serde_json::Value, &'static str> {
+            let (_, body) = self.send_json_with_limit(
+                "GET",
+                "/manage/api/workspace?library=nyu",
+                None,
+                Duration::from_millis(5000),
+                MAX_WORKSPACE_BYTES,
+                false,
+            )?;
+            validate_workspace_snapshot(&body)
+        }
+
+        pub fn workspace_sync(&self, semester_id: Option<&str>, retry: bool) -> Result<serde_json::Value, String> {
+            let req = match semester_id {
+                None => format!(r#"{{"retry":{retry}}}"#),
+                Some(id) if is_valid_semester_id(id) => {
+                    format!(r#"{{"semesterId":"{id}","retry":{retry}}}"#)
+                }
+                Some(_) => return Err("invalid".into()),
+            };
+            let (status, body) = self
+                .send_json_with_limit(
+                    "POST",
+                    "/manage/api/workspace/sync?library=nyu",
+                    Some(&req),
+                    Duration::from_millis(4500),
+                    MAX_BODY_BYTES,
+                    true,
+                )
+                .map_err(str::to_string)?;
+            if status != 200 {
+                return Err(extract_error_message(&body, "Could not queue catalog sync."));
+            }
+            serde_json::from_slice(&body).map_err(|_| "invalid".to_string())
+        }
+
+        pub fn workspace_request_action(
+            &self,
+            action: &str,
+            course_id: Option<&str>,
+            key: Option<&str>,
+        ) -> Result<serde_json::Value, String> {
+            let req = build_workspace_request_body(action, course_id, key).map_err(str::to_string)?;
+            let (status, body) = self
+                .send_json_with_limit(
+                    "POST",
+                    "/manage/api/workspace/requests?library=nyu",
+                    Some(&req),
+                    Duration::from_millis(4500),
+                    MAX_BODY_BYTES,
+                    true,
+                )
+                .map_err(str::to_string)?;
+            if status != 200 {
+                return Err(extract_error_message(&body, "Could not update request."));
+            }
+            serde_json::from_slice(&body).map_err(|_| "invalid".to_string())
+        }
+
+        pub fn workspace_cancel_request(&self, request_id: &str) -> Result<bool, String> {
+            if !is_valid_uuid(request_id) {
+                return Err("invalid".into());
+            }
+            let path = format!("/manage/api/requests/{request_id}/cancel?library=nyu");
+            let (status, body) = self
+                .send_json_with_limit(
+                    "POST",
+                    &path,
+                    Some("{}"),
+                    Duration::from_millis(4500),
+                    MAX_BODY_BYTES,
+                    true,
+                )
+                .map_err(str::to_string)?;
+            if status != 200 {
+                return Err(extract_error_message(&body, "Could not cancel request."));
+            }
+            let val: serde_json::Value = serde_json::from_slice(&body).map_err(|_| "invalid".to_string())?;
+            Ok(val.get("cancelled").and_then(serde_json::Value::as_bool) == Some(true))
+        }
+
+        pub fn workspace_preview(
+            &self,
+            id: &str,
+            mode: &str,
+            page: Option<u32>,
+            offset: Option<u32>,
+            limit: Option<u32>,
+            sha256: Option<&str>,
+        ) -> Result<serde_json::Value, String> {
+            let req = build_workspace_preview_body(id, mode, page, offset, limit, sha256)
+                .map_err(str::to_string)?;
+            let (status, body) = self
+                .send_json_with_limit(
+                    "POST",
+                    "/manage/api/workspace/preview?library=nyu",
+                    Some(&req),
+                    Duration::from_millis(30_000),
+                    MAX_PREVIEW_BYTES,
+                    true,
+                )
+                .map_err(str::to_string)?;
+            if status != 200 {
+                return Err(extract_error_message(&body, "Preview is unavailable for this file."));
+            }
+            validate_workspace_preview(&body).map_err(str::to_string)
         }
 
         pub fn health(&self) -> Result<(String, String), &'static str> {
@@ -1473,5 +1774,56 @@ mod tests {
         ] {
             assert_eq!(parse_codex_state_json(bad, true), Err("invalid"));
         }
+    }
+
+    #[test]
+    fn workspace_validators_and_builders_enforce_strict_bounds() {
+        let hex = "a".repeat(64);
+        assert!(is_valid_hex64(&hex));
+        assert!(!is_valid_hex64(&"A".repeat(64)));
+        assert!(!is_valid_hex64("short"));
+        assert!(is_valid_uuid("01234567-89ab-cdef-0123-456789abcdef"));
+        assert!(!is_valid_uuid("01234567-89ab-cdef-0123-456789abcdefg"));
+        assert!(!is_valid_uuid("../cancel"));
+        assert!(is_valid_document_key("document:123"));
+        assert!(!is_valid_document_key("module:123"));
+        assert!(!is_valid_document_key("document:abc"));
+
+        let good_ws = br#"{"provider":"nyu","connectionState":"unpaired","connected":false,"semesters":[],"cachedDocuments":[],"requests":[]}"#;
+        assert!(validate_workspace_snapshot(good_ws).is_ok());
+        assert!(validate_workspace_snapshot(br#"{"provider":"demo","connectionState":"unpaired","connected":false,"semesters":[],"cachedDocuments":[],"requests":[]}"#).is_err());
+        assert!(validate_workspace_snapshot(br#"{"provider":"nyu","connectionState":"unpaired","connected":false,"pairingCode":"0123456789","semesters":[],"cachedDocuments":[],"requests":[]}"#).is_err());
+        assert!(validate_workspace_snapshot(br#"{"provider":"nyu","connectionState":"connected","connected":false,"semesters":[],"cachedDocuments":[],"requests":[]}"#).is_err());
+
+        assert!(build_workspace_request_body("retry-login", None, None).is_ok());
+        assert!(build_workspace_request_body("retry-login", Some("1"), None).is_err());
+        assert!(build_workspace_request_body("request", Some("100"), Some("document:42")).is_ok());
+        assert!(build_workspace_request_body("request", Some("100"), Some("module:42")).is_err());
+        assert!(build_workspace_request_body("delete", Some("100"), Some("document:42")).is_err());
+
+        assert!(build_workspace_preview_body(&hex, "image", Some(1), None, None, Some(&hex)).is_ok());
+        assert!(build_workspace_preview_body(&hex, "image", Some(0), None, None, None).is_err());
+        assert!(build_workspace_preview_body(&hex, "image", Some(501), None, None, None).is_err());
+        assert!(build_workspace_preview_body(&hex, "image", Some(1), Some(0), None, None).is_err());
+        assert!(build_workspace_preview_body(&hex, "text", None, Some(0), Some(12000), None).is_ok());
+        assert!(build_workspace_preview_body(&hex, "text", Some(1), Some(0), None, None).is_err());
+        assert!(build_workspace_preview_body(&hex, "text", None, Some(0), Some(12001), None).is_err());
+
+        let img_ok = br#"{"kind":"image","mimeType":"image/png","dataUrl":"data:image/png;base64,iVBORw==","width":10,"height":10,"temporaryFileCreated":false}"#;
+        assert!(validate_workspace_preview(img_ok).is_ok());
+        assert!(validate_workspace_preview(br#"{"kind":"image","mimeType":"image/png","dataUrl":"https://evil","width":10,"height":10,"temporaryFileCreated":false}"#).is_err());
+        assert!(validate_workspace_preview(br#"{"kind":"text","text":"ok","hasMore":false,"temporaryFileCreated":true}"#).is_err());
+        assert_eq!(extract_error_message(br#"{"error":"Line\nbreak"}"#, "fallback"), "Line break");
+        assert_eq!(extract_error_message(b"not json", "fallback"), "fallback");
+
+        let large_ok = format!(
+            "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+            good_ws.len(),
+            String::from_utf8_lossy(good_ws)
+        );
+        assert!(parse_http_json_response_with_limit(large_ok.as_bytes(), MAX_WORKSPACE_BYTES, false).is_ok());
+        let conflict = b"HTTP/1.0 409 Conflict\r\nContent-Type: application/json\r\n\r\n{\"error\":\"Busy\"}";
+        assert_eq!(parse_http_json_response_with_limit(conflict, MAX_BODY_BYTES, false), Err("unavailable"));
+        assert_eq!(parse_http_json_response_with_limit(conflict, MAX_BODY_BYTES, true).unwrap().0, 409);
     }
 }

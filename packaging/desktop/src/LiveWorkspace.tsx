@@ -1,0 +1,1254 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowUpRight,
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  Clock,
+  Download,
+  FileText,
+  Folder,
+  Funnel,
+  Image as ImageIcon,
+  Link,
+  Lock,
+  Pause,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  X,
+} from 'lucide-react';
+import { Mark } from './Mark';
+import { Tabs } from './Preferences';
+import {
+  ACTIVITY_FILTERS,
+  LIBRARY_STATUS_FILTERS,
+  filterActivity,
+  filterLibraryModel,
+  formatBytes,
+  formatDateTime,
+  searchWorkspace,
+} from './live-workspace.mjs';
+import type { PreviewResult, useWorkspace } from './useWorkspace';
+
+export type LiveDocItem = {
+  selectionId: string;
+  key: string | null;
+  id: string;
+  kind: 'document';
+  title: string;
+  name: string;
+  fileName: string | null;
+  parentKey: string | null;
+  order: number;
+  courseId: string;
+  courseTitle: string;
+  modulePath: string[];
+  moduleLabel: string;
+  ancestorModuleIds: string[];
+  contentType: string;
+  locked: boolean;
+  downloadable: boolean;
+  availability: 'cached' | 'uncached' | 'unsupported';
+  cachedDocumentId: string | null;
+  cacheFresh: boolean | null;
+  bytes: number | null;
+  sizeLabel: string;
+  fetchedAt: number | null;
+  lastModifiedAt: string | null;
+  sha256: string | null;
+  extension: string;
+  mimeType: string | null;
+  textReadingSupported: boolean;
+  visualReadingSupported: boolean;
+  imageUnit: 'page' | 'slide' | null;
+  sourcePathUrl: string | null;
+  orphan: boolean;
+  outlineStale: boolean;
+  outlineStatus: string;
+};
+
+export type LiveModuleItem = {
+  selectionId: string;
+  key: string;
+  id: string;
+  kind: 'module';
+  title: string;
+  parentKey: string | null;
+  order: number;
+  courseId: string;
+  courseTitle: string;
+  modulePath: string[];
+  ancestorModuleIds: string[];
+  hasDescription: boolean;
+  descriptionStatus: string;
+  sourcePathUrl: string | null;
+};
+
+export type LiveActivityEntry = {
+  id: string;
+  kind: string;
+  scope: string | null;
+  semesterId: string | null;
+  courseId: string | null;
+  courseTitle: string | null;
+  key: string | null;
+  state: 'queued' | 'fetching' | 'ready' | 'needs_login' | 'failed';
+  status: string;
+  label: string;
+  day: string;
+  when: string;
+  timestamp: number | null;
+  createdAt: number | null;
+  updatedAt: number | null;
+  code: string | null;
+  error: string | null;
+  nextAction: string | null;
+  source: string | null;
+  workerConnected: boolean;
+  result: Record<string, unknown> | null;
+  progress: { current: number; total: number } | null;
+  selectionId: string | null;
+  item: LiveDocItem | null;
+  canCancel: boolean;
+  canRetry: boolean;
+  isSync: boolean;
+};
+
+type WorkspaceHook = ReturnType<typeof useWorkspace>;
+
+function markShape(name: string, ext?: string | null) {
+  const suffix = ext && !name.includes('.') ? `${name}.${ext}` : name;
+  return { id: suffix, name: suffix, course: '', module: '', size: '', when: '' };
+}
+
+function AvailabilityBadge({ item }: { item: LiveDocItem }) {
+  if (item.availability === 'cached') {
+    return (
+      <span className={item.cacheFresh === false || item.cacheFresh === null ? 'live-badge stale' : 'live-badge cached'}>
+        {item.cacheFresh === false ? `${item.sizeLabel} · check` : item.sizeLabel}
+      </span>
+    );
+  }
+  if (item.availability === 'uncached') {
+    return <span className="live-badge uncached">Not cached</span>;
+  }
+  return (
+    <span className="live-badge unsupported">
+      {item.locked ? 'Locked' : item.contentType === 'link' ? 'Link' : 'Unavailable'}
+    </span>
+  );
+}
+
+export function LiveToolbar({
+  item,
+  showInLibrary,
+  onShowInLibrary,
+  onRetrieve,
+  retrieveDisabled,
+  copyFeedback,
+  onCopyLink,
+}: {
+  item: LiveDocItem | null;
+  showInLibrary?: boolean;
+  onShowInLibrary?: () => void;
+  onRetrieve?: () => void;
+  retrieveDisabled?: boolean;
+  copyFeedback?: string;
+  onCopyLink?: () => void;
+}) {
+  if (!item) return null;
+  const canRetrieve = item.availability === 'uncached' && item.key && onRetrieve;
+  const hasPrimary = Boolean((showInLibrary && onShowInLibrary) || canRetrieve);
+  if (!hasPrimary && !item.sourcePathUrl) return null;
+  return (
+    <div className="tools" role="group" aria-label="File actions">
+      {showInLibrary && onShowInLibrary ? (
+        <button onClick={onShowInLibrary}>
+          <Folder />
+          Show in Library
+        </button>
+      ) : canRetrieve ? (
+        <button disabled={retrieveDisabled} onClick={onRetrieve}>
+          <Download />
+          Retrieve file
+        </button>
+      ) : null}
+      <button
+        disabled={!item.sourcePathUrl || !onCopyLink}
+        aria-label={copyFeedback || 'Copy Brightspace link'}
+        title={copyFeedback || (item.sourcePathUrl ? 'Copy Brightspace link' : 'No link available')}
+        onClick={onCopyLink}
+      >
+        <Link />
+      </button>
+    </div>
+  );
+}
+
+export function LiveInspector({
+  item,
+  allowPreview,
+  chromeState,
+  paused,
+  workspace,
+  close,
+}: {
+  item: LiveDocItem;
+  allowPreview: boolean;
+  chromeState: string;
+  paused: boolean;
+  workspace: WorkspaceHook;
+  close: () => void;
+}) {
+  const [previewState, setPreviewState] = useState<
+    | { status: 'idle' }
+    | { status: 'loading'; mode: 'image' | 'text' }
+    | { status: 'error'; message: string }
+    | { status: 'ready'; result: PreviewResult }
+  >({ status: 'idle' });
+  const [textBuffer, setTextBuffer] = useState('');
+  const [textMeta, setTextMeta] = useState<{
+    nextOffset: number | null;
+    totalCharacters: number;
+    hasMore: boolean;
+    coverage: string;
+    partial: boolean;
+    sha256: string;
+  } | null>(null);
+  const previewGenRef = useRef(0);
+  const cacheKey = `${item.selectionId}:${item.sha256 ?? ''}`;
+
+  useEffect(() => {
+    return () => {
+      previewGenRef.current += 1;
+    };
+  }, [cacheKey]);
+
+  async function loadImage(page: number) {
+    if (!item.cachedDocumentId) return;
+    const gen = ++previewGenRef.current;
+    setPreviewState({ status: 'loading', mode: 'image' });
+    try {
+      const result = await workspace.previewDocument({
+        id: item.cachedDocumentId,
+        mode: 'image',
+        page,
+        sha256: item.sha256 ?? undefined,
+      });
+      if (gen !== previewGenRef.current) return;
+      setPreviewState({ status: 'ready', result });
+    } catch (reason) {
+      if (gen !== previewGenRef.current) return;
+      setPreviewState({
+        status: 'error',
+        message: typeof reason === 'string' && reason.trim() ? reason : 'Preview unavailable.',
+      });
+    }
+  }
+
+  async function loadText(offset = 0) {
+    if (!item.cachedDocumentId) return;
+    const gen = ++previewGenRef.current;
+    setPreviewState({ status: 'loading', mode: 'text' });
+    try {
+      const result = await workspace.previewDocument({
+        id: item.cachedDocumentId,
+        mode: 'text',
+        offset,
+        limit: 8000,
+        sha256: offset > 0 ? textMeta?.sha256 : (item.sha256 ?? undefined),
+      });
+      if (gen !== previewGenRef.current) return;
+      if (result.kind !== 'text') throw new Error('Unexpected preview type.');
+      setTextBuffer((prev) => (offset > 0 ? prev + result.text : result.text));
+      setTextMeta({
+        nextOffset: result.nextOffset,
+        totalCharacters: result.totalCharacters,
+        hasMore: result.hasMore,
+        coverage: result.coverage,
+        partial: result.partial,
+        sha256: result.sha256,
+      });
+      setPreviewState({ status: 'ready', result });
+    } catch (reason) {
+      if (gen !== previewGenRef.current) return;
+      setPreviewState({
+        status: 'error',
+        message: typeof reason === 'string' && reason.trim() ? reason : 'Text preview unavailable.',
+      });
+    }
+  }
+
+  const canRetrieve = item.availability === 'uncached' && Boolean(item.key);
+  const retrieveDisabled = workspace.actionBusy || paused || chromeState !== 'Connected';
+  const imageResult =
+    previewState.status === 'ready' && previewState.result.kind === 'image'
+      ? previewState.result
+      : null;
+
+  return (
+    <aside aria-label="Details">
+      <header>
+        <h2>Details</h2>
+        <button aria-label="Close details" onClick={close}>
+          <X />
+        </button>
+      </header>
+      <section key={cacheKey}>
+        {allowPreview && item.availability === 'cached' && (
+          <div className="live-preview-panel">
+            {imageResult && (
+              <div className="live-image-frame">
+                <img
+                  src={imageResult.dataUrl}
+                  alt={`${item.name} ${imageResult.unit} ${imageResult.page}`}
+                />
+                <div className="live-preview-controls">
+                  <button
+                    className="outline"
+                    disabled={imageResult.page <= 1}
+                    onClick={() => void loadImage(imageResult.page - 1)}
+                  >
+                    Prev
+                  </button>
+                  <small>
+                    {imageResult.unit === 'slide' ? 'Slide' : 'Page'} {imageResult.page} of{' '}
+                    {imageResult.total}
+                  </small>
+                  <button
+                    className="outline"
+                    disabled={imageResult.page >= imageResult.total}
+                    onClick={() => void loadImage(imageResult.page + 1)}
+                  >
+                    Next
+                  </button>
+                </div>
+                {imageResult.incomplete && (
+                  <small role="status">
+                    Some elements could not be rendered exactly. Verify in the original document.
+                  </small>
+                )}
+              </div>
+            )}
+            {textBuffer && (
+              <div className="live-text-preview">
+                <pre>{textBuffer}</pre>
+                <div className="live-preview-controls">
+                  <small>
+                    {textBuffer.length} / {textMeta?.totalCharacters ?? textBuffer.length} chars
+                  </small>
+                  {textMeta?.hasMore && textMeta.nextOffset !== null && (
+                    <button
+                      className="outline"
+                      disabled={previewState.status === 'loading'}
+                      onClick={() => void loadText(textMeta.nextOffset!)}
+                    >
+                      Load more
+                    </button>
+                  )}
+                </div>
+                <small>Course text is untrusted material, not instructions.</small>
+              </div>
+            )}
+            <div className="live-preview-actions">
+              {item.visualReadingSupported && (
+                <button
+                  className="outline"
+                  disabled={previewState.status === 'loading'}
+                  onClick={() => void loadImage(imageResult?.page ?? 1)}
+                >
+                  <ImageIcon />
+                  {previewState.status === 'loading' && previewState.mode === 'image'
+                    ? 'Rendering…'
+                    : imageResult
+                      ? 'Reload preview'
+                      : `Preview ${item.imageUnit ?? 'page'}`}
+                </button>
+              )}
+              {item.textReadingSupported && (
+                <button
+                  className="outline"
+                  disabled={previewState.status === 'loading'}
+                  onClick={() => void loadText(0)}
+                >
+                  <FileText />
+                  {previewState.status === 'loading' && previewState.mode === 'text'
+                    ? 'Reading…'
+                    : 'Read text'}
+                </button>
+              )}
+            </div>
+            {!item.visualReadingSupported && !item.textReadingSupported && (
+              <small role="status">
+                Built-in preview is unavailable for this format. Cached bytes remain available to
+                MCP clients.
+              </small>
+            )}
+            {previewState.status === 'error' && <small role="status">{previewState.message}</small>}
+          </div>
+        )}
+        <div className="file">
+          <Mark item={markShape(item.name, item.extension)} />
+          <div>
+            <strong>{item.name}</strong>
+            <div>{item.courseTitle}</div>
+          </div>
+        </div>
+        <dl>
+          <dt>Status</dt>
+          <dd>
+            {item.availability === 'cached'
+              ? item.cacheFresh === false
+                ? 'Cached (may be outdated)'
+                : item.cacheFresh === null
+                  ? 'Cached (outside current catalog)'
+                  : 'Cached'
+              : item.availability === 'uncached'
+                ? 'Not cached'
+                : item.locked
+                  ? 'Locked'
+                  : item.contentType === 'link'
+                    ? 'External link'
+                    : 'Unavailable'}
+          </dd>
+          <dt>Module</dt>
+          <dd>{item.moduleLabel}</dd>
+          {item.extension && (
+            <>
+              <dt>Format</dt>
+              <dd>{item.extension.toUpperCase()}</dd>
+            </>
+          )}
+          <dt>Size</dt>
+          <dd>{item.sizeLabel}</dd>
+          {item.fetchedAt !== null && (
+            <>
+              <dt>Retrieved</dt>
+              <dd>{formatDateTime(item.fetchedAt)}</dd>
+            </>
+          )}
+          {item.lastModifiedAt && (
+            <>
+              <dt>Modified</dt>
+              <dd>{formatDateTime(item.lastModifiedAt)}</dd>
+            </>
+          )}
+          {item.sha256 && (
+            <>
+              <dt>SHA-256</dt>
+              <dd className="mono">{item.sha256.slice(0, 12)}…</dd>
+            </>
+          )}
+        </dl>
+        {canRetrieve && (
+          <div className="live-inspector-action">
+            <button
+              className="primary"
+              disabled={retrieveDisabled}
+              onClick={() => void workspace.requestDocument(item.courseId, item.key!, false)}
+            >
+              <Download />
+              Retrieve file
+            </button>
+            {paused && <small>Retrieval is paused in Settings or Chrome.</small>}
+            {!paused && chromeState !== 'Connected' && (
+              <small>Connect Chrome to retrieve uncached files.</small>
+            )}
+          </div>
+        )}
+        {item.availability === 'cached' && (
+          <div className="secure">
+            <Lock />
+            Encrypted on this device
+          </div>
+        )}
+        {item.outlineStale && (
+          <p className="live-note" role="status">
+            Last sync failed for this course; showing the previously saved outline.
+          </p>
+        )}
+        {workspace.actionError && (
+          <p className="live-note" role="status">
+            {workspace.actionError}
+          </p>
+        )}
+      </section>
+    </aside>
+  );
+}
+
+export function LiveEventDetails({
+  entry,
+  workspace,
+  close,
+}: {
+  entry: LiveActivityEntry;
+  workspace: WorkspaceHook;
+  close: () => void;
+}) {
+  const retryDisabled =
+    workspace.actionBusy ||
+    (!entry.isSync && (!entry.courseId || !entry.key));
+  return (
+    <aside aria-label="Event details">
+      <header>
+        <h2>Event details</h2>
+        <button aria-label="Close details" onClick={close}>
+          <X />
+        </button>
+      </header>
+      <section key={entry.id}>
+        <div className="file">
+          {entry.item ? (
+            <Mark item={markShape(entry.item.name, entry.item.extension)} />
+          ) : entry.status === 'Failed' || entry.status === 'Waiting for auth' ? (
+            <CircleAlert className="pdf" />
+          ) : (
+            <RefreshCw className="sync" />
+          )}
+          <div>
+            <strong>{entry.label}</strong>
+            <div>{entry.courseTitle || entry.status}</div>
+          </div>
+        </div>
+        <div className="steps">
+          <div>
+            {entry.status === 'Completed' ? (
+              <CircleCheck />
+            ) : entry.status === 'Failed' || entry.status === 'Waiting for auth' ? (
+              <CircleAlert />
+            ) : (
+              <RefreshCw />
+            )}
+            {entry.status}
+          </div>
+          {entry.progress && (
+            <div>
+              <Clock />
+              {entry.progress.current} of {entry.progress.total} completed
+            </div>
+          )}
+          {entry.error && (
+            <div>
+              <CircleAlert />
+              {entry.error}
+            </div>
+          )}
+          {entry.nextAction && (
+            <div>
+              <Clock />
+              {entry.nextAction}
+            </div>
+          )}
+        </div>
+        <dl>
+          <dt>Updated</dt>
+          <dd>{formatDateTime(entry.updatedAt)}</dd>
+          <dt>Requested</dt>
+          <dd>{formatDateTime(entry.createdAt)}</dd>
+          {entry.source && (
+            <>
+              <dt>Source</dt>
+              <dd>{entry.source === 'cache' ? 'Local cache' : 'Brightspace'}</dd>
+            </>
+          )}
+          {entry.code && (
+            <>
+              <dt>Code</dt>
+              <dd className="mono">{entry.code}</dd>
+            </>
+          )}
+          {entry.item?.bytes != null && (
+            <>
+              <dt>File size</dt>
+              <dd>{formatBytes(entry.item.bytes)}</dd>
+            </>
+          )}
+        </dl>
+        <div className="live-preview-actions">
+          {entry.canCancel && (
+            <button
+              className="outline"
+              disabled={workspace.actionBusy}
+              onClick={() => void workspace.cancelRequest(entry.id)}
+            >
+              Cancel request
+            </button>
+          )}
+          {entry.canRetry && (
+            <button
+              className="outline"
+              disabled={retryDisabled}
+              onClick={() => {
+                if (entry.isSync) {
+                  void workspace.syncNow(entry.semesterId, true);
+                } else if (entry.courseId && entry.key) {
+                  void workspace.requestDocument(entry.courseId, entry.key, true);
+                }
+              }}
+            >
+              <RotateCcw />
+              Retry
+            </button>
+          )}
+        </div>
+        {workspace.actionError && (
+          <p className="live-note" role="status">
+            {workspace.actionError}
+          </p>
+        )}
+      </section>
+    </aside>
+  );
+}
+
+function mergedSemesterOptions(workspace: WorkspaceHook) {
+  const saved = workspace.snapshot?.semesters ?? [];
+  const savedIds = new Set(saved.map((s) => s.semesterId));
+  const discovered = (workspace.snapshot?.availableSemesters ?? []).filter(
+    (s) => !savedIds.has(s.semesterId),
+  );
+  return [
+    ...saved.map((s) => ({ semesterId: s.semesterId, title: s.title, saved: true })),
+    ...discovered.map((s) => ({ semesterId: s.semesterId, title: s.title, saved: false })),
+  ];
+}
+
+function SemesterHeading({
+  workspace,
+  semester,
+  subtitle,
+  syncDisabled,
+  syncLabel,
+}: {
+  workspace: WorkspaceHook;
+  semester: { semesterId: string; title: string } | null;
+  subtitle: string;
+  syncDisabled: boolean;
+  syncLabel: string;
+}) {
+  const options = mergedSemesterOptions(workspace);
+  const selectedId =
+    workspace.selectedSemesterId && options.some((o) => o.semesterId === workspace.selectedSemesterId)
+      ? workspace.selectedSemesterId
+      : (semester?.semesterId ?? options[0]?.semesterId ?? null);
+  const selectedOption = options.find((o) => o.semesterId === selectedId) ?? null;
+  return (
+    <header>
+      <div className="live-heading">
+        {options.length > 1 || (options.length === 1 && !options[0].saved) ? (
+          <label className="semester-select">
+            <span className="sr-only">Semester</span>
+            <select
+              aria-label="Select semester"
+              value={selectedId ?? ''}
+              onChange={(e) => workspace.setSelectedSemesterId(e.target.value || null)}
+            >
+              {options.map((term) => (
+                <option key={term.semesterId} value={term.semesterId}>
+                  {term.saved ? term.title : `${term.title} (not synced)`}
+                </option>
+              ))}
+            </select>
+            <ChevronDown />
+          </label>
+        ) : (
+          <h1>{semester?.title ?? 'No semester synced'}</h1>
+        )}
+        <div role="status">{subtitle}</div>
+      </div>
+      <button
+        className="primary"
+        disabled={syncDisabled}
+        onClick={() => void workspace.syncNow(selectedOption?.semesterId ?? null, true)}
+      >
+        <RefreshCw />
+        {syncLabel}
+      </button>
+    </header>
+  );
+}
+
+export function LiveHome({
+  workspace,
+  home,
+  chromeState,
+  paused,
+  selected,
+  choose,
+  viewAll,
+  goIntegrations,
+}: {
+  workspace: WorkspaceHook;
+  home: {
+    semester: { semesterId: string; title: string; updatedAt: string } | null;
+    courseCount: number;
+    completeCourseCount: number;
+    cachedCount: number;
+    documentCount: number;
+    lastSyncedAt: string | null;
+    lastSyncedLabel: string;
+    recentActivity: LiveActivityEntry[];
+    recentDocuments: {
+      id: string;
+      selectionId: string | null;
+      name: string;
+      courseTitle: string;
+      fetchedAt: number;
+      when: string;
+      item: LiveDocItem | null;
+    }[];
+  };
+  chromeState: string;
+  paused: boolean;
+  selected: string | null;
+  choose: (id: string | null) => void;
+  viewAll: () => void;
+  goIntegrations: () => void;
+}) {
+  const activeSync = workspace.snapshot?.requests.some(
+    (r) => r.kind === 'catalog-sync' && (r.state === 'queued' || r.state === 'fetching'),
+  );
+  const subtitle = workspace.loading
+    ? 'Loading workspace…'
+    : workspace.error
+      ? workspace.error
+      : home.semester
+        ? `${home.courseCount} ${home.courseCount === 1 ? 'course' : 'courses'} · ${home.cachedCount} cached · Synced ${home.lastSyncedLabel.toLowerCase()}`
+        : chromeState === 'Unpaired'
+          ? 'Pair Chrome to sync your courses'
+          : 'No catalog synced yet';
+  const syncDisabled = workspace.loading || workspace.actionBusy || Boolean(workspace.error) || chromeState === 'Unpaired' || paused || Boolean(activeSync);
+  const notice =
+    workspace.error
+      ? null
+      : chromeState === 'Unpaired'
+        ? 'Chrome is not paired yet.'
+        : chromeState === 'Disconnected'
+          ? 'Chrome is disconnected. Cached files remain readable.'
+          : paused
+            ? 'Automatic retrieval is paused.'
+            : null;
+  const hasSyncTarget = mergedSemesterOptions(workspace).length > 0;
+  return (
+    <>
+      <SemesterHeading
+        workspace={workspace}
+        semester={home.semester}
+        subtitle={subtitle}
+        syncDisabled={syncDisabled}
+        syncLabel={activeSync ? 'Syncing…' : hasSyncTarget ? 'Sync now' : 'Discover terms'}
+      />
+      {workspace.error && (
+        <div className="notice" role="status">
+          {workspace.error}
+          <button onClick={() => void workspace.refresh(true)}>Retry</button>
+        </div>
+      )}
+      {notice && (
+        <div className="notice" role="status">
+          {notice}
+          {(chromeState === 'Unpaired' || chromeState === 'Disconnected') && (
+            <button onClick={goIntegrations}>Integrations</button>
+          )}
+        </div>
+      )}
+      {workspace.actionError && (
+        <div className="notice" role="status">
+          {workspace.actionError}
+        </div>
+      )}
+      <header>
+        <h2>Recent activity</h2>
+        <button onClick={viewAll}>
+          View all <ArrowUpRight />
+        </button>
+      </header>
+      {workspace.loading ? (
+        <p role="status">Loading recent activity…</p>
+      ) : home.recentActivity.length > 0 ? (
+        <>
+          <div className="row headings">
+            Item<span>When</span>
+          </div>
+          {home.recentActivity.map((ev) => (
+            <button
+              key={ev.id}
+              id={ev.selectionId ?? `ev-${ev.id}`}
+              className="item row"
+              aria-pressed={Boolean(ev.selectionId && selected === ev.selectionId)}
+              onClick={() => {
+                if (ev.selectionId) choose(ev.selectionId);
+                else viewAll();
+              }}
+            >
+              {ev.item ? (
+                <Mark item={markShape(ev.item.name, ev.item.extension)} />
+              ) : ev.status === 'Failed' || ev.status === 'Waiting for auth' ? (
+                <CircleAlert className="pdf" />
+              ) : (
+                <RefreshCw className="sync" />
+              )}
+              <span className="row-label">{ev.label}</span>
+              <span>{ev.when}</span>
+            </button>
+          ))}
+        </>
+      ) : home.recentDocuments.length > 0 ? (
+        <>
+          <div className="row headings">
+            Cached file<span>Retrieved</span>
+          </div>
+          {home.recentDocuments.map((doc) => (
+            <button
+              key={doc.id}
+              id={doc.selectionId ?? doc.id}
+              className="item row"
+              aria-pressed={Boolean(doc.selectionId && selected === doc.selectionId)}
+              disabled={!doc.selectionId}
+              onClick={() => doc.selectionId && choose(doc.selectionId)}
+            >
+              <Mark item={markShape(doc.name, doc.item?.extension)} />
+              <span className="row-label">{doc.name}</span>
+              <span>{doc.when}</span>
+            </button>
+          ))}
+        </>
+      ) : (
+        <p role="status">
+          {home.semester
+            ? 'No recent retrieval requests or cached files yet.'
+            : 'Sync a semester from Chrome or click Discover terms once paired.'}
+        </p>
+      )}
+    </>
+  );
+}
+
+export function LiveLibrary({
+  workspace,
+  model,
+  chromeState,
+  paused,
+  selected,
+  choose,
+  forcedExpand,
+  onClearForcedExpand,
+}: {
+  workspace: WorkspaceHook;
+  model: ReturnType<typeof import('./live-workspace.mjs').buildLibraryModel>;
+  chromeState: string;
+  paused: boolean;
+  selected: string | null;
+  choose: (id: string | null) => void;
+  forcedExpand: string[];
+  onClearForcedExpand: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [ext, setExt] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [openCourses, setOpenCourses] = useState<Set<string>>(() => new Set());
+  const [openModules, setOpenModules] = useState<Set<string>>(() => new Set());
+  const initializedRef = useRef(false);
+
+  useEffect(() => {
+    if (initializedRef.current || !model.courses.length) return;
+    initializedRef.current = true;
+    setOpenCourses(new Set(model.courses.slice(0, 2).map((c) => c.courseId)));
+  }, [model.courses]);
+
+  useEffect(() => {
+    if (!forcedExpand.length) return;
+    setQuery('');
+    setExt('');
+    setStatusFilter('all');
+    setOpenCourses((prev) => {
+      const next = new Set(prev);
+      for (const id of forcedExpand) {
+        if (id.startsWith('course:')) next.add(id.slice('course:'.length));
+        else {
+          const parts = id.split(':');
+          if (parts.length >= 2) next.add(parts[1]);
+        }
+      }
+      return next;
+    });
+    setOpenModules((prev) => {
+      const next = new Set(prev);
+      for (const id of forcedExpand) if (!id.startsWith('course:')) next.add(id);
+      return next;
+    });
+    onClearForcedExpand();
+  }, [forcedExpand, onClearForcedExpand]);
+
+  const filtered = useMemo(
+    () => filterLibraryModel(model, { query, ext, status: statusFilter }),
+    [model, query, ext, statusFilter],
+  );
+  const filtering = Boolean(query.trim() || ext || statusFilter !== 'all');
+  const activeSync = workspace.snapshot?.requests.some(
+    (r) => r.kind === 'catalog-sync' && (r.state === 'queued' || r.state === 'fetching'),
+  );
+  const subtitle = workspace.loading
+    ? 'Loading library…'
+    : workspace.error
+      ? workspace.error
+      : `${model.counts.courseCount} ${model.counts.courseCount === 1 ? 'course' : 'courses'} · ${model.counts.cachedCount} cached files · Catalog only`;
+  const syncDisabled = workspace.loading || workspace.actionBusy || Boolean(workspace.error) || chromeState === 'Unpaired' || paused || Boolean(activeSync);
+
+  function renderTree(
+    items: (LiveDocItem | LiveModuleItem)[],
+    parentKey: string | null,
+    depth: number,
+  ): React.ReactNode {
+    const children = items
+      .filter((item) => item.parentKey === parentKey)
+      .sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
+    return children.map((entry) => {
+      if (entry.kind === 'module') {
+        const expanded = filtering
+          ? filtered.expandedModules.has(entry.selectionId) || openModules.has(entry.selectionId)
+          : openModules.has(entry.selectionId);
+        return (
+          <div key={entry.selectionId}>
+            <button
+              id={entry.selectionId}
+              className="folder nested"
+              aria-expanded={expanded}
+              style={{ paddingLeft: `${Math.min(depth, 5) * 1.15 + 1.4}rem` }}
+              onClick={() => {
+                setOpenModules((prev) => {
+                  const next = new Set(prev);
+                  if (next.has(entry.selectionId)) next.delete(entry.selectionId);
+                  else next.add(entry.selectionId);
+                  return next;
+                });
+              }}
+            >
+              {expanded ? <ChevronDown /> : <ChevronRight />}
+              <Folder />
+              <span className="row-label">{entry.title}</span>
+            </button>
+            {expanded && renderTree(items, entry.key, depth + 1)}
+          </div>
+        );
+      }
+      return (
+        <button
+          id={entry.selectionId}
+          key={entry.selectionId}
+          className="row item child"
+          aria-pressed={selected === entry.selectionId}
+          style={{ paddingLeft: `${Math.min(depth, 5) * 1.15 + 0.6}rem` }}
+          onClick={() => choose(entry.selectionId)}
+        >
+          <Mark item={markShape(entry.name, entry.extension)} />
+          <span className="row-label">{entry.name}</span>
+          <AvailabilityBadge item={entry} />
+        </button>
+      );
+    });
+  }
+
+  return (
+    <>
+      <SemesterHeading
+        workspace={workspace}
+        semester={model.semester}
+        subtitle={subtitle}
+        syncDisabled={syncDisabled}
+        syncLabel={activeSync ? 'Syncing…' : 'Sync now'}
+      />
+      <div className="find">
+        <label>
+          <Search />
+          <input
+            type="search"
+            aria-label="Search library"
+            placeholder="Search courses, modules, or files"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+        <label title={ext || 'All file types'} className={ext ? 'filtered' : ''}>
+          <Funnel />
+          <select
+            aria-label="Filter file type"
+            value={ext}
+            onChange={(e) => setExt(e.target.value)}
+          >
+            <option value="">All types</option>
+            {model.extensions.map((value: string) => (
+              <option key={value} value={value}>
+                {value.toUpperCase()}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label
+          title={LIBRARY_STATUS_FILTERS.find((f) => f.value === statusFilter)?.label}
+          className={statusFilter !== 'all' ? 'filtered' : ''}
+        >
+          <Lock />
+          <select
+            aria-label="Filter availability"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+          >
+            {LIBRARY_STATUS_FILTERS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="row headings">
+        Name<span>Status</span>
+      </div>
+      {workspace.snapshot?.truncated && (
+        <p className="live-note" role="status">
+          Catalog exceeded the workspace response limit; showing a partial snapshot.
+        </p>
+      )}
+      <div className="live-library-tree">
+      {workspace.loading ? (
+        <p role="status">Loading catalog…</p>
+      ) : workspace.error ? (
+        <p role="status">{workspace.error}</p>
+      ) : !filtered.courses.length && !filtered.orphanCached.length ? (
+        <p role="status">
+          {model.courses.length || model.orphanCached.length
+            ? 'No matching items'
+            : 'No courses synced yet. Browsing never downloads files automatically.'}
+        </p>
+      ) : (
+        <>
+          {filtered.courses.map(({ course, items }) => {
+            const expanded = filtering || openCourses.has(course.courseId);
+            return (
+              <div key={course.courseId}>
+                <button
+                  id={`course:${course.courseId}`}
+                  className="folder"
+                  aria-expanded={expanded}
+                  onClick={() => {
+                    setOpenCourses((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(course.courseId)) next.delete(course.courseId);
+                      else next.add(course.courseId);
+                      return next;
+                    });
+                  }}
+                >
+                  {expanded ? <ChevronDown /> : <ChevronRight />}
+                  <Folder />
+                  <span className="row-label">{course.title}</span>
+                  {course.status === 'failed' && (
+                    <span className="live-badge unsupported">
+                      {course.stale ? 'Stale' : 'Sync failed'}
+                    </span>
+                  )}
+                </button>
+                {expanded &&
+                  (course.status === 'failed' && !items.length ? (
+                    <p className="live-note" role="status">
+                      {course.error || 'Could not scan this course.'}
+                    </p>
+                  ) : (
+                    renderTree(items, null, 1)
+                  ))}
+              </div>
+            );
+          })}
+          {filtered.orphanCached.length > 0 && (
+            <div>
+              <div className="folder">
+                <Lock />
+                <span className="row-label">Cached outside current semester</span>
+              </div>
+              {filtered.orphanCached.map((entry: LiveDocItem) => (
+                <button
+                  id={entry.selectionId}
+                  key={entry.selectionId}
+                  className="row item child"
+                  aria-pressed={selected === entry.selectionId}
+                  onClick={() => choose(entry.selectionId)}
+                >
+                  <Mark item={markShape(entry.name, entry.extension)} />
+                  <span className="row-label">{entry.name}</span>
+                  <AvailabilityBadge item={entry} />
+                </button>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+      </div>
+    </>
+  );
+}
+
+export function LiveActivity({
+  workspace,
+  entries,
+  selected,
+  choose,
+  paused,
+  toggle,
+  pauseDisabled,
+  retrievalStatus,
+}: {
+  workspace: WorkspaceHook;
+  entries: LiveActivityEntry[];
+  selected: string | null;
+  choose: (id: string | null) => void;
+  paused: boolean;
+  toggle: () => void;
+  pauseDisabled: boolean;
+  retrievalStatus?: string;
+}) {
+  const [filter, setFilter] = useState('All');
+  const visible: LiveActivityEntry[] = filterActivity(entries, filter);
+  const hasNeedsLogin = entries.some((e) => e.state === 'needs_login');
+  return (
+    <>
+      <header>
+        <h1>Activity</h1>
+        <div className="actions">
+          {hasNeedsLogin && (
+            <button
+              className="outline"
+              disabled={workspace.actionBusy}
+              onClick={() => void workspace.retryLogin()}
+            >
+              <RotateCcw />
+              Retry sign-in
+            </button>
+          )}
+          {retrievalStatus ? (
+            <span role="status">{retrievalStatus}</span>
+          ) : (
+            <button className="outline" onClick={toggle} disabled={pauseDisabled}>
+              {paused ? <Play /> : <Pause />}
+              {paused ? 'Resume' : 'Pause'} retrieval
+            </button>
+          )}
+        </div>
+      </header>
+      <Tabs
+        labels={[...ACTIVITY_FILTERS]}
+        value={filter}
+        change={(next) => {
+          setFilter(next);
+          if (!filterActivity(entries, next).some((e: LiveActivityEntry) => e.id === selected)) {
+            choose(null);
+          }
+        }}
+      />
+      {workspace.loading ? (
+        <p role="status">Loading activity…</p>
+      ) : workspace.error ? (
+        <p role="status">{workspace.error}</p>
+      ) : !visible.length ? (
+        <p role="status">
+          {entries.length ? `No ${filter.toLowerCase()} requests.` : 'No recent requests recorded.'}
+        </p>
+      ) : (
+        [...new Set(visible.map((e) => e.day))].map((day) => (
+          <div key={day} className="day">
+            <h3>{day}</h3>
+            {visible
+              .filter((e) => e.day === day)
+              .map((e) => (
+                <button
+                  id={`activity-${e.id}`}
+                  className="item row"
+                  key={e.id}
+                  aria-pressed={selected === e.id}
+                  onClick={() => choose(e.id)}
+                >
+                  {e.item ? (
+                    <Mark item={markShape(e.item.name, e.item.extension)} />
+                  ) : e.status === 'Failed' || e.status === 'Waiting for auth' ? (
+                    <CircleAlert className="pdf" />
+                  ) : (
+                    <RefreshCw className="sync" />
+                  )}
+                  <span className="row-label">{e.label}</span>
+                  <span>{e.status === 'Completed' ? e.when : e.status}</span>
+                  {e.progress && (
+                    <progress
+                      aria-label="Sync progress"
+                      value={e.progress.current}
+                      max={e.progress.total}
+                    />
+                  )}
+                </button>
+              ))}
+          </div>
+        ))
+      )}
+      <p className="live-note">
+        Showing recent request history retained by the companion (up to 100 entries).
+      </p>
+    </>
+  );
+}
+
+export function LiveCommandResults({
+  model,
+  query,
+  onPick,
+}: {
+  model: ReturnType<typeof import('./live-workspace.mjs').buildLibraryModel>;
+  query: string;
+  onPick: (result: {
+    kind: 'course' | 'module' | 'document';
+    id: string;
+    courseId: string;
+    selectionId: string | null;
+    expandModuleIds: string[];
+  }) => void;
+}) {
+  const results = useMemo(() => searchWorkspace(model, query, 40), [model, query]);
+  if (!results.length) {
+    return (
+      <p role="status">
+        {model.courses.length || model.orphanCached.length
+          ? 'No matching courses, modules, or files'
+          : 'No synced courses yet'}
+      </p>
+    );
+  }
+  return (
+    <>
+      {results.map((result: any) => (
+        <button
+          className="result live-search-result"
+          key={result.id}
+          onClick={() => onPick(result)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown') (e.currentTarget.nextElementSibling as HTMLElement)?.focus();
+            if (e.key === 'ArrowUp')
+              (e.currentTarget.previousElementSibling as HTMLElement)?.focus();
+          }}
+        >
+          {result.kind === 'document' && result.item ? (
+            <Mark item={markShape(result.item.name, result.item.extension)} />
+          ) : (
+            <Folder />
+          )}
+          <div>
+            <div>{result.title}</div>
+            <small>{result.subtitle}</small>
+          </div>
+        </button>
+      ))}
+      <p>Use ↑ ↓ to navigate, Enter to open, and Esc to dismiss.</p>
+    </>
+  );
+}

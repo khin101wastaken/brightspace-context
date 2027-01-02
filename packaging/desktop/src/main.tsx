@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   getAppMode,
@@ -10,6 +10,24 @@ import {
 } from './Companion';
 import { DemoCatalog, useDemoCatalog } from './DemoCatalog';
 import { useRetrieval } from './useRetrieval';
+import { useWorkspace } from './useWorkspace';
+import {
+  buildLibraryModel,
+  deriveHomeSummary,
+  projectActivity,
+  reconcileSelection,
+} from './live-workspace.mjs';
+import {
+  LiveActivity,
+  LiveCommandResults,
+  LiveEventDetails,
+  LiveHome,
+  LiveInspector,
+  LiveLibrary,
+  LiveToolbar,
+  type LiveActivityEntry,
+  type LiveDocItem,
+} from './LiveWorkspace';
 import {
   Search,
   House,
@@ -223,19 +241,66 @@ function Home({
   status: Awaited<ReturnType<typeof getStatus>>;
   appMode: AppMode;
 }) {
+  const isProduction = appMode === 'production';
   const demo = !!status && 'session' in status && status.session !== 'unknown';
-  const [page, navigate] = useState<Page>(status ? 'Integrations' : 'Home');
+  const initialPage: Page = isProduction
+    ? status && 'connectionState' in status && status.connectionState !== 'unpaired'
+      ? 'Home'
+      : 'Integrations'
+    : status
+      ? 'Integrations'
+      : 'Home';
+  const [page, navigate] = useState<Page>(initialPage);
   const titleSuffix =
-    appMode === 'production' ? '' : demo ? ' (local demo)' : ' (fixtures)';
+    isProduction ? '' : demo ? ' (local demo)' : ' (fixtures)';
   useEffect(() => {
     document.title = 'Brightspace Context — ' + page + titleSuffix;
   }, [page, titleSuffix]);
   const observe =
     !demo && !!status && 'ownership' in status && status.ownership === 'owned' &&
-    (page === 'Settings' || page === 'Activity');
+    (page === 'Settings' || page === 'Activity' || page === 'Home' || page === 'Library');
   const retrieval = useRetrieval(demo, observe);
   const live = useCompanion(status, demo ? retrieval.paused : null, appMode);
   const sync = useDemoCatalog(demo, live?.loading ?? false);
+  const workspace = useWorkspace(isProduction);
+  const [liveDocId, setLiveDocId] = useState<string | null>(null);
+  const [liveEventId, setLiveEventId] = useState<string | null>(null);
+  const [forcedExpand, setForcedExpand] = useState<string[]>([]);
+  const [copyFeedback, setCopyFeedback] = useState('');
+  const liveModel = useMemo(
+    () =>
+      isProduction
+        ? buildLibraryModel(workspace.snapshot, workspace.selectedSemesterId)
+        : null,
+    [isProduction, workspace.snapshot, workspace.selectedSemesterId],
+  );
+  const liveActivityEntries: LiveActivityEntry[] = useMemo(
+    () =>
+      isProduction && liveModel
+        ? projectActivity(workspace.snapshot, liveModel, { paused: retrieval.paused === true })
+        : [],
+    [isProduction, liveModel, workspace.snapshot, retrieval.paused],
+  );
+  const liveHomeSummary = useMemo(
+    () =>
+      isProduction && liveModel
+        ? deriveHomeSummary(workspace.snapshot, liveModel, liveActivityEntries)
+        : null,
+    [isProduction, liveModel, workspace.snapshot, liveActivityEntries],
+  );
+  useEffect(() => {
+    if (!isProduction || !liveModel) return;
+    setLiveDocId((current) => reconcileSelection(liveModel, current));
+  }, [isProduction, liveModel]);
+  useEffect(() => {
+    if (!isProduction) return;
+    setLiveEventId((current) =>
+      current && liveActivityEntries.some((entry) => entry.id === current) ? current : null,
+    );
+  }, [isProduction, liveActivityEntries]);
+  useEffect(() => {
+    setCopyFeedback('');
+  }, [liveDocId, liveEventId, page]);
   const [state, set] = useState(() =>
     initial(new URLSearchParams(location.search).get('mode') || 'ready'),
   );
@@ -254,7 +319,10 @@ function Home({
   const prefs = usePreferences(appMode, controlsOwner);
   const liveVersion = live && 'version' in live.result ? live.result.version : undefined;
   const [samplePaused, pause] = useState(mode === 'paused');
-  const paused = live ? retrieval.paused === true : samplePaused;
+  const paused = live
+    ? retrieval.paused === true ||
+      (isProduction && retrieval.paused === null && workspace.snapshot?.automaticRetrieval === false)
+    : samplePaused;
   const retrievalStatus = live && !demo && retrieval.paused === null ? 'Retrieval unknown' : undefined;
   const pauseDisabled = !!live && (retrieval.paused === null || retrieval.busy);
   function recover() {
@@ -266,23 +334,36 @@ function Home({
     else if (mode === 'paused') recover();
     else pause(!paused);
   }
-  const cached = !demo && mode !== 'loading' && mode !== 'empty';
   const home = page === 'Home',
     browsing = page === 'Library',
     timeline = page === 'Activity';
-  const selected = !cached
-    ? null
-    : home
-      ? state.selected
-      : browsing
-        ? fileId
-        : timeline
-          ? eventId
-          : null;
-  const entry = timeline ? history.find((e) => e.id === selected) : undefined;
-  const item: FileItem | null | undefined = entry
-    ? target(entry.id)
-    : library.find((f) => f.id === selected);
+  const liveSelectedEvent =
+    isProduction && timeline ? liveActivityEntries.find((e) => e.id === liveEventId) ?? null : null;
+  const liveSelectedDoc: LiveDocItem | null = isProduction && liveModel
+    ? timeline
+      ? (liveSelectedEvent?.item ?? null)
+      : (liveDocId ? (liveModel.allItemsById.get(liveDocId) ?? null) : null)
+    : null;
+  const cached = !isProduction && !demo && mode !== 'loading' && mode !== 'empty';
+  const selected = isProduction
+    ? timeline
+      ? liveEventId
+      : liveDocId
+    : !cached
+      ? null
+      : home
+        ? state.selected
+        : browsing
+          ? fileId
+          : timeline
+            ? eventId
+            : null;
+  const entry = !isProduction && timeline ? history.find((e) => e.id === selected) : undefined;
+  const item: FileItem | null | undefined = !isProduction
+    ? entry
+      ? target(entry.id)
+      : library.find((f) => f.id === selected)
+    : undefined;
   const [browser, showBrowser] = useState(false);
   function go(next: Page) {
     navigate(next);
@@ -293,14 +374,35 @@ function Home({
     go('Library');
     requestAnimationFrame(() => document.getElementById(id)?.focus());
   }
+  function revealLive(selectionId: string | null, expandIds: string[] = [], focusId?: string) {
+    setForcedExpand(expandIds);
+    setLiveDocId(selectionId);
+    go('Library');
+    const targetId = focusId || selectionId;
+    if (targetId) {
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => document.getElementById(targetId)?.focus()),
+      );
+    }
+  }
+  async function copyLiveLink(url: string | null) {
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopyFeedback('Copied');
+    } catch {
+      setCopyFeedback('Copy failed');
+    }
+  }
   useEffect(() => {
     if (!selected) return;
-    const row = document.getElementById(selected);
+    const domId = isProduction && timeline ? `activity-${selected}` : selected;
+    const row = document.getElementById(domId);
     if (!row) return;
     const observer = new ResizeObserver(() => row.scrollIntoView({ block: 'nearest' }));
     observer.observe(row.closest('article')!);
     return () => observer.disconnect();
-  }, [page, selected, generation]);
+  }, [page, selected, generation, isProduction, timeline]);
   const dialog = useRef<HTMLDialogElement>(null);
   const [query, search] = useState('');
   const [source, showSource] = useState(false);
@@ -318,6 +420,12 @@ function Home({
     document.getElementById(id)?.focus();
   }
   function dismiss() {
+    if (isProduction) {
+      if (timeline) setLiveEventId(null);
+      else setLiveDocId(null);
+      if (selected) document.getElementById(timeline ? `activity-${selected}` : selected)?.focus();
+      return;
+    }
     if (home) set(reduce(state, { type: 'dismiss' }));
     else if (browsing) pick(null);
     else if (timeline) inspect(null);
@@ -331,7 +439,7 @@ function Home({
         commands();
       } else if (e.key === 'Escape') dismiss();
       else if (
-        cached &&
+        (cached || isProduction) &&
         ['ArrowDown', 'ArrowUp'].includes(e.key) &&
         !(e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement)
       ) {
@@ -339,7 +447,8 @@ function Home({
         if (!rows.length) return;
         e.preventDefault();
         const delta = e.key === 'ArrowDown' ? 1 : -1;
-        let index = rows.findIndex((r) => r.id === selected);
+        const domId = isProduction && timeline && selected ? `activity-${selected}` : selected;
+        let index = rows.findIndex((r) => r.id === domId);
         if (index < 0) index = delta === 1 ? -1 : rows.length;
         const next = rows[Math.max(0, Math.min(rows.length - 1, index + delta))];
         next.click();
@@ -348,7 +457,7 @@ function Home({
     }
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [state, page, selected]);
+  }, [state, page, selected, isProduction, timeline, cached]);
   const results: readonly FileItem[] = cached ? findFiles(query) : [];
   const time = synced ? 'Just now' : '12 min ago';
   return (
@@ -386,6 +495,72 @@ function Home({
               configure={() => configure(!configured)}
             />
           )
+        ) : isProduction && liveModel && liveHomeSummary ? (
+          <>
+            <article>
+              {timeline ? (
+                <LiveActivity
+                  workspace={workspace}
+                  entries={liveActivityEntries}
+                  selected={liveEventId}
+                  choose={setLiveEventId}
+                  paused={paused}
+                  toggle={toggle}
+                  pauseDisabled={pauseDisabled}
+                  retrievalStatus={retrievalStatus}
+                />
+              ) : browsing ? (
+                <LiveLibrary
+                  workspace={workspace}
+                  model={liveModel}
+                  chromeState={live?.chrome ?? 'Unknown'}
+                  paused={paused}
+                  selected={liveDocId}
+                  choose={setLiveDocId}
+                  forcedExpand={forcedExpand}
+                  onClearForcedExpand={() => setForcedExpand([])}
+                />
+              ) : (
+                <LiveHome
+                  workspace={workspace}
+                  home={liveHomeSummary}
+                  chromeState={live?.chrome ?? 'Unknown'}
+                  paused={paused}
+                  selected={liveDocId}
+                  choose={setLiveDocId}
+                  viewAll={() => go('Activity')}
+                  goIntegrations={() => go('Integrations')}
+                />
+              )}
+            </article>
+            {liveSelectedDoc && (
+              <LiveToolbar
+                item={liveSelectedDoc}
+                showInLibrary={timeline || home}
+                onShowInLibrary={() =>
+                  revealLive(liveSelectedDoc.selectionId, [
+                    `course:${liveSelectedDoc.courseId}`,
+                    ...liveSelectedDoc.ancestorModuleIds,
+                  ])
+                }
+                onRetrieve={
+                  liveSelectedDoc.key
+                    ? () =>
+                        void workspace.requestDocument(
+                          liveSelectedDoc.courseId,
+                          liveSelectedDoc.key!,
+                          false,
+                        )
+                    : undefined
+                }
+                retrieveDisabled={
+                  workspace.actionBusy || paused || (live?.chrome ?? 'Unknown') !== 'Connected'
+                }
+                copyFeedback={copyFeedback}
+                onCopyLink={() => void copyLiveLink(liveSelectedDoc.sourcePathUrl)}
+              />
+            )}
+          </>
         ) : demo && live ? (
           <DemoCatalog live={live} sync={sync} page={page} retrieval={retrieval} />
         ) : (
@@ -481,14 +656,32 @@ function Home({
           </>
         )}
       </main>
-      {entry ? (
+      {liveSelectedEvent ? (
+        <LiveEventDetails entry={liveSelectedEvent} workspace={workspace} close={dismiss} />
+      ) : isProduction && liveSelectedDoc ? (
+        <LiveInspector
+          key={`${liveSelectedDoc.selectionId}:${liveSelectedDoc.sha256 ?? ''}`}
+          item={liveSelectedDoc}
+          allowPreview={browsing}
+          chromeState={live?.chrome ?? 'Unknown'}
+          paused={paused}
+          workspace={workspace}
+          close={dismiss}
+        />
+      ) : entry ? (
         <EventDetails entry={entry} close={dismiss} paused={paused} />
       ) : (
         item && <Inspector preview={browsing} item={item} close={dismiss} />
       )}
       <dialog ref={dialog} aria-label={source ? 'Source preview' : 'Commands'}>
         <header>
-          <h2>{browser ? 'Brightspace' : source ? item?.name : 'Commands'}</h2>
+          <h2>
+            {browser
+              ? 'Brightspace'
+              : source
+                ? (isProduction ? liveSelectedDoc?.name : item?.name)
+                : 'Commands'}
+          </h2>
           <button aria-label="Close" onClick={() => dialog.current?.close()}>
             <X />
           </button>
@@ -497,76 +690,109 @@ function Home({
           <p>Sample browser session. No live Brightspace page is opened.</p>
         ) : source ? (
           <p>
-            Fall 2026 › {item?.course} › {item?.module}
-            <br />
-            This sample file has no live Brightspace link.
+            {isProduction && liveSelectedDoc ? (
+              <>
+                {liveSelectedDoc.courseTitle} › {liveSelectedDoc.moduleLabel}
+                <br />
+                {liveSelectedDoc.sourcePathUrl || 'No Brightspace link available.'}
+              </>
+            ) : (
+              <>
+                Fall 2026 › {item?.course} › {item?.module}
+                <br />
+                This sample file has no live Brightspace link.
+              </>
+            )}
           </p>
         ) : (
           <>
             <input
               aria-label="Search files"
-              placeholder={demo ? 'Search course outlines' : 'Search sample files or courses'}
+              placeholder={
+                isProduction
+                  ? 'Search courses, modules, or files'
+                  : demo
+                    ? 'Search course outlines'
+                    : 'Search sample files or courses'
+              }
               value={query}
               onChange={(e) => search(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && demo)
+                if (e.key === 'Enter' && (isProduction || demo))
                   dialog.current?.querySelector<HTMLButtonElement>('.result')?.click();
-                if (e.key === 'Enter' && results.length) select(results[0].id);
+                if (e.key === 'Enter' && !isProduction && results.length) select(results[0].id);
                 if (e.key === 'ArrowDown')
                   dialog.current?.querySelector<HTMLButtonElement>('.result')?.focus();
               }}
             />
-            {results.map((f) => (
-              <button
-                className="result"
-                key={f.id}
-                onClick={() => select(f.id)}
-                onKeyDown={(e) => {
-                  if (e.key === 'ArrowDown')
-                    (e.currentTarget.nextElementSibling as HTMLElement)?.focus();
-                  if (e.key === 'ArrowUp')
-                    (e.currentTarget.previousElementSibling as HTMLElement)?.focus();
+            {isProduction && liveModel ? (
+              <LiveCommandResults
+                model={liveModel}
+                query={query}
+                onPick={(picked) => {
+                  dialog.current?.close();
+                  revealLive(
+                    picked.selectionId,
+                    picked.expandModuleIds,
+                    picked.selectionId || picked.id,
+                  );
                 }}
-              >
-                <Mark item={f} />
-                {f.name}
-              </button>
-            ))}
-            {demo ? (
-              sync.data.saved?.courses.flatMap((course) =>
-                [course, ...course.entries]
-                  .filter((entry) => entry.title.toLowerCase().includes(query.toLowerCase()))
-                  .map((entry) => (
-                    <button
-                      className="result"
-                      key={course.courseId + ('key' in entry ? entry.key : '')}
-                      onKeyDown={(e) => {
-                        if (e.key === 'ArrowDown')
-                          (e.currentTarget.nextElementSibling as HTMLElement)?.focus();
-                        if (e.key === 'ArrowUp')
-                          (e.currentTarget.previousElementSibling as HTMLElement)?.focus();
-                      }}
-                      onClick={() => {
-                        dialog.current?.close();
-                        go('Library');
-                        requestAnimationFrame(() => {
-                          const row = document.getElementById(
-                            'key' in entry ? course.courseId + entry.key : course.courseId,
-                          );
-                          if (row?.parentElement instanceof HTMLDetailsElement)
-                            row.parentElement.open = true;
-                          row?.focus();
-                        });
-                      }}
-                    >
-                      {entry.title}
-                    </button>
-                  )),
-              )
+              />
             ) : (
               <>
-                {!results.length && <p>No matching files</p>}
-                <p>Sample data only. Use ↑ ↓ to navigate and Esc to dismiss.</p>
+                {results.map((f) => (
+                  <button
+                    className="result"
+                    key={f.id}
+                    onClick={() => select(f.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowDown')
+                        (e.currentTarget.nextElementSibling as HTMLElement)?.focus();
+                      if (e.key === 'ArrowUp')
+                        (e.currentTarget.previousElementSibling as HTMLElement)?.focus();
+                    }}
+                  >
+                    <Mark item={f} />
+                    {f.name}
+                  </button>
+                ))}
+                {demo ? (
+                  sync.data.saved?.courses.flatMap((course) =>
+                    [course, ...course.entries]
+                      .filter((entry) => entry.title.toLowerCase().includes(query.toLowerCase()))
+                      .map((entry) => (
+                        <button
+                          className="result"
+                          key={course.courseId + ('key' in entry ? entry.key : '')}
+                          onKeyDown={(e) => {
+                            if (e.key === 'ArrowDown')
+                              (e.currentTarget.nextElementSibling as HTMLElement)?.focus();
+                            if (e.key === 'ArrowUp')
+                              (e.currentTarget.previousElementSibling as HTMLElement)?.focus();
+                          }}
+                          onClick={() => {
+                            dialog.current?.close();
+                            go('Library');
+                            requestAnimationFrame(() => {
+                              const row = document.getElementById(
+                                'key' in entry ? course.courseId + entry.key : course.courseId,
+                              );
+                              if (row?.parentElement instanceof HTMLDetailsElement)
+                                row.parentElement.open = true;
+                              row?.focus();
+                            });
+                          }}
+                        >
+                          {entry.title}
+                        </button>
+                      )),
+                  )
+                ) : (
+                  <>
+                    {!results.length && <p>No matching files</p>}
+                    <p>Sample data only. Use ↑ ↓ to navigate and Esc to dismiss.</p>
+                  </>
+                )}
               </>
             )}
           </>

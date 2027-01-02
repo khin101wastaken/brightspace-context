@@ -13,6 +13,7 @@ import {createDocumentLinks} from './document-links.js';
 import {createManagement} from './manage.js';
 import {openAnalytics} from './analytics.js';
 import {openSyncScheduler,listScheduleSemesters} from './sync-scheduler.js';
+import {buildWorkspaceSnapshot,previewCachedDocument} from './workspace-view.js';
 import {activityRequest,assignmentAttachmentUrl} from '../extension/activity-protocol.js';
 import {acceptsFile,catalogSyncCapability} from '../extension/retrieval-protocol.js';
 
@@ -78,11 +79,29 @@ export async function createCompanion({directory,port=47653,budgetBytes,pairingC
   const manage=managementToken && createManagement({token:managementToken,directory,pairingCode,
     automaticRetrieval,
     changeRetrieval:enabled=>automaticRetrieval()===undefined?null:workerChannel.changeRetrieval(enabled),
-    getScope:provider=>provider==='demo'?demo:{cache,requests},connected:provider=>workerChannel.connected(provider),browserPaired,
+    getScope:provider=>provider==='demo'?demo:{cache,catalog,requests},connected:provider=>workerChannel.connected(provider),browserPaired,
     revoke:documentLinks.revoke,getAnalytics:()=>analytics,getExportsEnabled:()=>settings.allowTemporaryExports,setExportsEnabled,exportTtlMs:EXPORT_TTL_MS,
     getSyncSchedule:()=>syncScheduler?.status() ?? null,
     setSyncSchedule:semesterId=>syncScheduler?syncScheduler.setSchedule(semesterId):Promise.reject(Object.assign(new Error('Automatic sync scheduling is unavailable.'),{status:503})),
     getSemesters:async()=>catalog?listScheduleSemesters(await catalog.read()):[],
+    getWorkspace:async provider=>{
+      const scope=provider==='demo'?demo:{cache,catalog,requests};
+      const semestersForSchedule=provider==='nyu' && catalog?listScheduleSemesters(await catalog.read()):[];
+      return buildWorkspaceSnapshot({
+        provider,
+        catalog:scope.catalog,
+        cache:scope.cache,
+        requests:scope.requests,
+        connected:p=>workerChannel.connected(p),
+        browserPaired,
+        automaticRetrieval,
+        allowTemporaryExports:settings.allowTemporaryExports,
+        exportTtlMs:EXPORT_TTL_MS,
+        syncSchedule:syncScheduler?.status() ?? null,
+        semestersForSchedule,
+      });
+    },
+    previewDocument:(provider,params)=>previewCachedDocument(provider==='demo'?demo:{cache},params),
     port:()=>server.address().port});
   const send=(res,status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
   const server=http.createServer(async(req,res)=>{
