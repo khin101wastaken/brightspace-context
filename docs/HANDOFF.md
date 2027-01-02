@@ -1,7 +1,46 @@
 # Brightspace Context · Engineering handoff
-**1 January 2027 · Phase 5 complete locally on `codex/tauri-desktop` (uncommitted; Codex review `1/1` spent: `HOLD` → `1/1` targeted repair verified) · `0.10.1.9` installed for personal dogfooding**
+**1 January 2027 · Phase 5 complete (`a889c65`) · `0.10.1.10` installer ready (NOT installed) · `0.10.1.9` remains installed**
 
-## Phase 5 checkpoint (`codex/tauri-desktop`, uncommitted on top of `0ed4170`)
+## Phase 5 closeout & `0.10.1.10` candidate (`codex/tauri-desktop`)
+**Code & CI commit: `a889c65` (`a889c65d6facf1b663495130c1d38958cc839895`), pushed to `origin/codex/tauri-desktop`.** Feature development for Phase 5 is closed. Keep unattended orchestration parked pending [H01–H05](HELIUM-AUDIT-PLAN.md). `background.json` default remains `false` (user's live profile has `background: true`, preserved).
+
+- **Installed vs. prepared (explicit distinction):**
+  - **Currently installed (dogfooding, restored & running):** `0.10.1.9` (`284d861`), `%USERPROFILE%\BrightspaceContext\cache` and `background.json` untouched; active `mcp\start.js` Node processes untouched.
+  - **Prepared local candidate (NOT installed):** `0.10.1.10` (`a889c65`, unsigned Windows x64 Tauri shell; Chrome extension remains `0.10.1.4`).
+- **Clean unsigned Windows `0.10.1.10` installer (`sourceCommit: a889c65d6facf1b663495130c1d38958cc839895`, `sourceDirty: false`):**
+  - Artifact: `dist/BrightspaceContext-0.10.1.10-windows-x64-setup.exe`
+  - SHA-256: `7a035c5165eba936925dda11c028f04ae2f8db937964ab7ea1e226835ef20458`
+  - Payload: `.cache/windows-installer/0.10.1.10-256011cf-e81a-4277-a81f-3c461fdd9319/payload` (**4,316** verified files, bundled Node `22.23.4`, `desktopShell: tauri`, `extensionVersion: 0.10.1.4`).
+- **Rollback installer (`0.10.1.9`):**
+  - Artifact: `dist/BrightspaceContext-0.10.1.9-windows-x64-setup.exe`
+  - SHA-256: `8e71a1863249e37d201b4f9724ca5a55a6361e9ac910851ea45e4cabb75966af`
+  - Procedure: Quit `Brightspace Context` from the tray or `Settings → Quit`, run `BrightspaceContext-0.10.1.9-windows-x64-setup.exe` (preserves `%USERPROFILE%\BrightspaceContext\cache`, `pairing.json.vault`, `settings.json.vault`, `sync-schedule.json.vault`, and `desktop\background.json`), restart open MCP/Codex clients, and reopen `Brightspace Context`. (`0.10.1.8` SHA-256 `467e6b72...` also remains retained.)
+- **CI on pushed `a889c65`:**
+  - GitHub Actions `Checks` (`53237710779`, **3m2s**): **passed**.
+  - GitHub Actions `macOS installer preview` (`53237710776`, **1m19s**): **passed**.
+- **Final post-repair validation on `0.10.1.10` (`a889c65`):**
+  - `npm run check`, `npm run quality`, `git diff --check`: **passed**.
+  - Root `npm test`: **417/417 passed**.
+  - Desktop `npm --prefix packaging/desktop test`: **120/120 passed**.
+  - `npm --prefix packaging/desktop run build` & `test:ui`: **4/4 viewports passed** (`1586`, `1101`, `710`, `360`).
+  - Rust `cargo test --offline`: **18/18 passed**; `cargo check/build --release --features custom-protocol --offline`: **zero warnings**.
+  - `node scripts/smoke-windows.js`: **passed** (payload inventory, bundled Node `22.23.4`, launchers with spaces, pairing, PDF/PPTX/DOCX MCP reads, image renders, PDF text reader, demo LMS, catalog sync, restart persistence, `sync-scheduler.js`).
+- **Native Windows packaged acceptance (`0.10.1.10`, disposable profiles):**
+  - **Populated profile (`Home`, `Library`, `Activity`, `Ctrl+K`, `Integrations`, `Settings`, `Quit`):** **passed** (exit `0`). Visually inspected native screenshots: `Home` (`Spring 2027`, `2 courses · 4 cached · Synced just now`, zero fictional data), `Library` (nested `Computer Networks → Unit 1 → Week 1`, PDF text preview `[Page 1] Introduction [Page 2]`, PPTX `Input → Output` diagram slide rendered inside `Details`, unsupported `archive.bin`), `720×560` narrow layout, `Ctrl+K` (`Unit 1` matching modules & docs with paths), `Activity` (all 7 tabs unclipped, `Cancel request` → `CANCELLED`), `Integrations` (`Version 0.10.1.10`, `Managed by this app`, no `"show sample data"`), `Settings` (`0.10.1.10`).
+  - **Restart persistence:** **passed** (relaunch preserved `Spring 2027`, cached files, and `CANCELLED` state).
+  - **Empty / unpaired profile:** **passed** (opened on `Integrations`, valid 10-hex pairing code suppressed in logs, honest empty states on `Home`/`Library`/`Activity`, `background.json` absent/`false`).
+  - **Vault upgrade/rollback compatibility (`0.10.1.9` → `0.10.1.10` → `0.10.1.9`):** **passed** (pairing, catalog, and encrypted cache preserved cleanly).
+- **Known minor defects & untested limitations (documented, repair budget exhausted):**
+  - **Minor visual defect:** Selecting a document on `Library` or `Home` leaves the right-hand `Details` inspector open when switching to `Integrations` or `Settings` until dismissed with `×` or `Esc`. Non-blocking; smallest fix is gating `<LiveInspector>` in `main.tsx` on `(home || browsing) && liveSelectedDoc`.
+  - **Minor cosmetic note:** On `Home`, when `availableSemesters` contains an unsynced term, the semester `<select>` stretches to fit `"Term (not synced)"`, placing the chevron slightly right of shorter saved titles. Also, clicking `Read text` replaces the image frame rather than showing both side-by-side.
+  - **Untested:** Full Inno Setup `0.10.1.9` → `0.10.1.10` silent installer replacement (existing `test-tauri-upgrade-windows.js` targets `0.10.1.8` → `0.10.1.9`); real signed-in NYU live data dogfooding in `0.10.1.10`; signed-in Apple silicon acceptance.
+- **Personal installation & dogfooding checklist (`0.10.1.10`):**
+  1. Quit `Brightspace Context` from the tray or `Settings → Quit` (keep `dist/BrightspaceContext-0.10.1.9-windows-x64-setup.exe` ready).
+  2. Run `dist/BrightspaceContext-0.10.1.10-windows-x64-setup.exe` (do **not** uninstall first; preserves vault, pairing, settings, and `background: true`).
+  3. **Chrome:** no extension reload or replacement needed (`0.10.1.4` unchanged). **Codex:** restart open Codex/MCP clients once after install so stdio servers load the `0.10.1.10` files.
+  4. Verify on real NYU data: **Home** matches your semester, courses, cached count, and last sync; **Library** expands real nested modules, previews a real PDF page/PPTX slide + text, and does not download while browsing; **Ctrl+K** jumps straight into a nested file; **Activity** displays real requests and `Show in Library`.
+
+## Phase 5 checkpoint (`codex/tauri-desktop`, committed at `a889c65`)
 - **Live workspace integration complete locally (Home, Library, Activity, Ctrl+K):**
   - [companion/requests.js](../companion/requests.js): added bounded read-only `list()` returning newest-first workspace request records (omitting `leaseId`/`sourceUrl`).
   - [companion/workspace-view.js](../companion/workspace-view.js): added `buildWorkspaceSnapshot()` (reusing `downloadableFile`, `fileFormat`, `readerProfile`, `sourceConfig`, `assignmentUrl`, `cache.list()`, `catalog.read()`, `requests.list()`) and `previewCachedDocument()` (reusing `documentImage`, `extractPdfText`, `extractDocumentText`, `readPlainText`, `textPage`, preserving existing limits and `temporaryFileCreated: false`).
