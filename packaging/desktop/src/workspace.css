@@ -299,6 +299,33 @@ progress {
 .actions {
   flex-wrap: wrap;
 }
+.pairing-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  margin-top: 0.8rem;
+}
+.pairing-code {
+  font:
+    600 1.05rem/1 ui-monospace,
+    SFMono-Regular,
+    Consolas,
+    monospace;
+  letter-spacing: 0.12em;
+  padding: 0.55rem 0.85rem;
+  border-radius: 0.5rem;
+  border: 1px solid #58585f;
+  background: var(--rail);
+  user-select: all;
+}
+.connection details summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.connection details .outline {
+  margin-top: 0.6rem;
+}
 .light {
   color-scheme: light;
   --canvas: #fbfbfd;

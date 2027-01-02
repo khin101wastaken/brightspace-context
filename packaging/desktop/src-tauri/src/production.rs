@@ -279,6 +279,10 @@ pub fn is_valid_version(version: &str, max_digits: usize) -> bool {
             .all(|p| !p.is_empty() && p.len() <= max_digits && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
+pub fn is_valid_pairing_code(code: &str) -> bool {
+    code.len() == 10 && code.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 pub fn parse_companion_line(line: &str) -> Option<CompanionEvent> {
     let line = line.trim_end_matches(['\r', '\n']);
     if line == "Show usage invitation" {
@@ -300,7 +304,7 @@ pub fn parse_companion_line(line: &str) -> Option<CompanionEvent> {
         return None;
     }
     if let Some(code) = line.strip_prefix("Pairing code: ") {
-        if code.len() == 10 && code.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        if is_valid_pairing_code(code) {
             return Some(CompanionEvent::PairingCode);
         }
         return None;
@@ -448,6 +452,46 @@ pub fn parse_health_json(body: &[u8]) -> Result<(String, String), &'static str> 
         return Err("invalid");
     }
     Ok((version.to_string(), state.to_string()))
+}
+
+pub fn parse_pairing_code_from_status(body: &[u8]) -> Result<String, &'static str> {
+    let val: serde_json::Value = serde_json::from_slice(body).map_err(|_| "invalid")?;
+    let obj = val.as_object().ok_or("invalid")?;
+    let code = obj
+        .get("pairingCode")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("invalid")?;
+    if !is_valid_pairing_code(code) {
+        return Err("invalid");
+    }
+    Ok(code.to_string())
+}
+
+pub fn parse_codex_state_json(body: &[u8], allow_added: bool) -> Result<&'static str, &'static str> {
+    let val: serde_json::Value = serde_json::from_slice(body).map_err(|_| "invalid")?;
+    let obj = val.as_object().ok_or("invalid")?;
+    if obj.len() != 1 {
+        return Err("invalid");
+    }
+    let state = obj
+        .get("state")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("invalid")?;
+    if allow_added {
+        match state {
+            "added" => Ok("added"),
+            "configured" => Ok("configured"),
+            "existing" => Ok("conflict"),
+            _ => Err("invalid"),
+        }
+    } else {
+        match state {
+            "missing" => Ok("missing"),
+            "configured" => Ok("configured"),
+            "conflict" => Ok("conflict"),
+            _ => Err("invalid"),
+        }
+    }
 }
 
 pub fn parse_retrieval_from_status(body: &[u8]) -> Result<Option<bool>, &'static str> {
@@ -1093,6 +1137,20 @@ pub mod win32 {
             parse_health_json(&body)
         }
 
+        pub fn pairing_code(&self) -> Result<String, &'static str> {
+            let body = self.send_json("GET", "/manage/api/status?library=nyu", None, Duration::from_millis(2500))?;
+            parse_pairing_code_from_status(&body)
+        }
+
+        pub fn codex_registration(&self, register: bool) -> Result<&'static str, &'static str> {
+            let body = if register {
+                self.send_json("POST", "/manage/api/codex?library=nyu", Some("{}"), Duration::from_millis(4500))?
+            } else {
+                self.send_json("GET", "/manage/api/codex?library=nyu", None, Duration::from_millis(2500))?
+            };
+            parse_codex_state_json(&body, register)
+        }
+
         pub fn retrieval(&self, paused: Option<bool>) -> Result<Option<bool>, &'static str> {
             match paused {
                 None => {
@@ -1364,5 +1422,56 @@ mod tests {
         assert_eq!(exited.wait_port(Duration::from_millis(50)), Err("unavailable"));
         immediate.mark_exited();
         assert_eq!(immediate.wait_port(Duration::from_millis(50)), Err("unavailable"));
+    }
+
+    #[test]
+    fn pairing_code_and_codex_state_parsers_validate_strictly() {
+        assert_eq!(
+            parse_pairing_code_from_status(br#"{"pairingCode":"0123456789","version":"0.10.1.9"}"#),
+            Ok("0123456789".into())
+        );
+        assert_eq!(
+            parse_pairing_code_from_status(br#"{"pairingCode":"abcdef0123"}"#),
+            Ok("abcdef0123".into())
+        );
+        for bad in [
+            br#"{}"#.as_slice(),
+            br#"{"pairingCode":"ABCDEF0123"}"#.as_slice(),
+            br#"{"pairingCode":"012345678"}"#.as_slice(),
+            br#"{"pairingCode":"01234567890"}"#.as_slice(),
+            br#"{"pairingCode":"012345678g"}"#.as_slice(),
+            br#"{"pairingCode":1234567890}"#.as_slice(),
+            b"not json".as_slice(),
+        ] {
+            assert_eq!(parse_pairing_code_from_status(bad), Err("invalid"));
+        }
+
+        // GET /manage/api/codex
+        assert_eq!(parse_codex_state_json(br#"{"state":"missing"}"#, false), Ok("missing"));
+        assert_eq!(parse_codex_state_json(br#"{"state":"configured"}"#, false), Ok("configured"));
+        assert_eq!(parse_codex_state_json(br#"{"state":"conflict"}"#, false), Ok("conflict"));
+        for bad in [
+            br#"{"state":"added"}"#.as_slice(),
+            br#"{"state":"existing"}"#.as_slice(),
+            br#"{"state":"configured","extra":true}"#.as_slice(),
+            br#"{"state":"unknown"}"#.as_slice(),
+            br#"{}"#.as_slice(),
+            b"[]".as_slice(),
+        ] {
+            assert_eq!(parse_codex_state_json(bad, false), Err("invalid"));
+        }
+
+        // POST /manage/api/codex
+        assert_eq!(parse_codex_state_json(br#"{"state":"added"}"#, true), Ok("added"));
+        assert_eq!(parse_codex_state_json(br#"{"state":"configured"}"#, true), Ok("configured"));
+        assert_eq!(parse_codex_state_json(br#"{"state":"existing"}"#, true), Ok("conflict"));
+        for bad in [
+            br#"{"state":"missing"}"#.as_slice(),
+            br#"{"state":"conflict"}"#.as_slice(),
+            br#"{"state":"added","extra":1}"#.as_slice(),
+            br#"{"state":null}"#.as_slice(),
+        ] {
+            assert_eq!(parse_codex_state_json(bad, true), Err("invalid"));
+        }
     }
 }

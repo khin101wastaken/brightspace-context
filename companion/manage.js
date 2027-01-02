@@ -1,6 +1,6 @@
 import {readFile} from 'node:fs/promises';
 import {timingSafeEqual} from 'node:crypto';
-import {codexSetup} from './codex-setup.js';
+import {codexSetup,codexStatus} from './codex-setup.js';
 import {COMPANION_VERSION} from './version.js';
 import {checkUpdate} from './update-check.js';
 
@@ -15,7 +15,7 @@ const assets=new Map([
 export function createManagement({token,directory,pairingCode,getScope,connected,browserPaired,automaticRetrieval,changeRetrieval,revoke,getAnalytics,getExportsEnabled,setExportsEnabled,exportTtlMs,getSyncSchedule,setSyncSchedule,getSemesters,port}) {
   if(typeof token!=='string' || !/^[a-f0-9]{64}$/.test(token)) throw new Error('Invalid management token.');
   const expected=Buffer.from('Bearer '+token);
-  let register;
+  let register,checkCodex;
   return async function manage(req,res,url) {
     const send=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
     res.setHeader('Cache-Control','no-store');
@@ -116,6 +116,10 @@ export function createManagement({token,directory,pairingCode,getScope,connected
       if(!analytics) return send(503,{error:'Usage reports are unavailable.'});
       await analytics.setEnabled(value.enabled);
       return send(200,{analytics:analytics.status()});
+    }
+    if(req.method==='GET' && url.pathname==='/manage/api/codex') {
+      checkCodex??=codexStatus({directory,port:port()});
+      return send(200,await checkCodex());
     }
     if(req.method==='POST' && url.pathname==='/manage/api/codex') {
       register??=codexSetup({directory,port:port()});

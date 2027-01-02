@@ -234,7 +234,7 @@ function Home({
     !demo && !!status && 'ownership' in status && status.ownership === 'owned' &&
     (page === 'Settings' || page === 'Activity');
   const retrieval = useRetrieval(demo, observe);
-  const live = useCompanion(status, demo ? retrieval.paused : null);
+  const live = useCompanion(status, demo ? retrieval.paused : null, appMode);
   const sync = useDemoCatalog(demo, live?.loading ?? false);
   const [state, set] = useState(() =>
     initial(new URLSearchParams(location.search).get('mode') || 'ready'),

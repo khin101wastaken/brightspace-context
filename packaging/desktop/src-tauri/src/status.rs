@@ -232,6 +232,41 @@ struct Entry {
 }
 
 #[tauri::command]
+pub async fn pairing_code(bridge: tauri::State<'_, Bridge>) -> Result<String, &'static str> {
+    if !bridge.production() {
+        return Err("unavailable");
+    }
+    #[cfg(windows)]
+    {
+        let owner = Arc::clone(bridge.owner.as_ref().ok_or("unavailable")?);
+        return tauri::async_runtime::spawn_blocking(move || owner.pairing_code())
+            .await
+            .map_err(|_| "unavailable")?;
+    }
+    #[cfg(not(windows))]
+    Err("unavailable")
+}
+
+#[tauri::command]
+pub async fn codex_registration(
+    bridge: tauri::State<'_, Bridge>,
+    register: bool,
+) -> Result<&'static str, &'static str> {
+    if !bridge.production() {
+        return Err("unavailable");
+    }
+    #[cfg(windows)]
+    {
+        let owner = Arc::clone(bridge.owner.as_ref().ok_or("unavailable")?);
+        return tauri::async_runtime::spawn_blocking(move || owner.codex_registration(register))
+            .await
+            .map_err(|_| "unavailable")?;
+    }
+    #[cfg(not(windows))]
+    Err("unavailable")
+}
+
+#[tauri::command]
 pub async fn demo_registration(bridge: tauri::State<'_, Bridge>, register: bool) -> Result<&'static str, &'static str> {
     let input = Arc::clone(bridge.channel.as_ref().ok_or("unavailable")?);
     tauri::async_runtime::spawn_blocking(move || {

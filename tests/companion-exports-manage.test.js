@@ -112,6 +112,45 @@ test('createManagement omits export state and returns 503 when export handlers a
   assert.equal(res2.out.status, 503);
 });
 
+test('GET /manage/api/codex requires auth and reports missing, configured, and conflict without writing', async (t) => {
+  const codexHome = await mkdtemp(path.join(tmpdir(), 'bs-manage-codex-'));
+  const origCodexHome = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = codexHome;
+  t.after(async () => {
+    if (origCodexHome === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = origCodexHome;
+    await rm(codexHome, { recursive: true, force: true });
+  });
+  const token = randomBytes(32).toString('hex');
+  const origin = 'http://127.0.0.1:47652';
+  const manage = createManagement({
+    token,
+    directory: codexHome,
+    pairingCode: '0123456789',
+    getScope: () => ({
+      cache: { stats: async () => ({ files: 0, usedBytes: 0, budgetBytes: 100 }), list: async () => [] },
+      requests: { pendingDocuments: async () => [] },
+    }),
+    connected: () => false,
+    browserPaired: () => false,
+    revoke: () => {},
+    port: () => 47652,
+  });
+  const call = async (method, headers = {}) => {
+    const res = fakeRes();
+    await manage(fakeReq(method, '/manage/api/codex?library=nyu', headers), res, new URL(origin + '/manage/api/codex?library=nyu'));
+    return { status: res.out.status, json: JSON.parse(res.out.body) };
+  };
+  assert.equal((await call('GET')).status, 401);
+  assert.equal((await call('GET', { authorization: `Bearer ${'0'.repeat(64)}` })).status, 401);
+  const auth = { authorization: `Bearer ${token}`, origin };
+  assert.deepEqual(await call('GET', auth), { status: 200, json: { state: 'missing' } });
+  await assert.rejects(stat(path.join(codexHome, 'config.toml')), { code: 'ENOENT' });
+  assert.deepEqual(await call('POST', auth), { status: 200, json: { state: 'added' } });
+  assert.deepEqual(await call('GET', auth), { status: 200, json: { state: 'configured' } });
+  assert.deepEqual(await call('POST', auth), { status: 200, json: { state: 'configured' } });
+});
+
 test('management exports toggle persists in vault, revokes plaintext exports, and serializes writes', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'bs-manage-exports-'));
   const vault = await openVault(dir);

@@ -7,7 +7,7 @@ import {createHash} from 'node:crypto';
 import {runInNewContext} from 'node:vm';
 import {PAYLOAD_SOURCES,compareWindowsVersions,inventory,verifyChecksum} from '../scripts/build-windows.js';
 import {validExtensionVersion} from '../scripts/build-common.js';
-import {codexSetup} from '../companion/codex-setup.js';
+import {codexSetup,codexStatus} from '../companion/codex-setup.js';
 import {parse} from 'smol-toml';
 
 test('packaging copies an explicit source allowlist rather than workspace or private runtime data',()=>{
@@ -78,4 +78,50 @@ test('Codex setup adds one entry without rewriting existing settings or replacin
   await writeFile(filename,'[invalid');
   await assert.rejects(register(),/could not be read as TOML/);
   assert.equal(await readFile(filename,'utf8'),'[invalid');
+});
+
+test('codexStatus inspects config.toml without creating or modifying files',async t=>{
+  const home=await mkdtemp(path.join(os.tmpdir(),'brightspace-codex-status-'));
+  t.after(async()=>{
+    if(path.dirname(home)!==path.resolve(os.tmpdir()) || !path.basename(home).startsWith('brightspace-codex-status-')) throw new Error('Unsafe test cleanup path.');
+    await rm(home,{recursive:true,force:true});
+  });
+  const missingHome=path.join(home,'nonexistent');
+  const settings={home,directory:'C:\\User Data\\Brightspace cache',port:47653,command:'C:\\Program Files\\node.exe',script:'C:\\Program Files\\Brightspace\\start.js'};
+  assert.deepEqual(await codexStatus({...settings,home:missingHome})(),{state:'missing'});
+  const filename=path.join(home,'config.toml');
+  await writeFile(filename,'model = "test"\n');
+  assert.deepEqual(await codexStatus(settings)(),{state:'missing'});
+  assert.deepEqual(await codexSetup(settings)(),{state:'added'});
+  assert.deepEqual(await codexStatus(settings)(),{state:'configured'});
+  assert.deepEqual(await codexStatus({...settings,port:12345})(),{state:'conflict'});
+  const disabled=`[mcp_servers.brightspace-context]\ncommand = ${JSON.stringify(settings.command)}\nargs = [${JSON.stringify(settings.script)}]\nenabled = false\n[mcp_servers.brightspace-context.env]\nBRIGHTSPACE_CACHE_DIR = ${JSON.stringify(settings.directory)}\nBRIGHTSPACE_COMPANION_PORT = "47653"\n`;
+  await writeFile(filename,disabled);
+  assert.deepEqual(await codexStatus(settings)(),{state:'conflict'});
+  for(const badEnabled of ['"false"','0']) {
+    await writeFile(filename,disabled.replace('enabled = false',`enabled = ${badEnabled}`));
+    assert.deepEqual(await codexStatus(settings)(),{state:'conflict'});
+    assert.deepEqual(await codexSetup(settings)(),{state:'existing'});
+  }
+  await writeFile(filename,disabled.replace('enabled = false','enabled = true'));
+  assert.deepEqual(await codexStatus(settings)(),{state:'configured'});
+  assert.deepEqual(await codexSetup(settings)(),{state:'configured'});
+  await writeFile(filename,'mcp_servers = "bad"\n');
+  assert.deepEqual(await codexStatus(settings)(),{state:'conflict'});
+  await writeFile(filename,'[invalid');
+  assert.deepEqual(await codexStatus(settings)(),{state:'conflict'});
+  assert.equal(await readFile(filename,'utf8'),'[invalid');
+});
+
+test('SETUP.html preserves CSP placeholder and matches build-windows.js script hash format',async()=>{
+  const guide=(await readFile(new URL('../packaging/windows/SETUP.html',import.meta.url),'utf8')).replace(/\r\n/g,'\n');
+  assert.ok(guide.includes("script-src 'sha256-PLACEHOLDER'"));
+  const script=guide.match(/<script>\n([\s\S]*?)<\/script>/)?.[1];
+  assert.ok(script);
+  const built=guide.replace('sha256-PLACEHOLDER',`sha256-${createHash('sha256').update('\n'+script).digest('base64')}`);
+  const extracted=built.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+  assert.ok(built.includes(`'sha256-${createHash('sha256').update(extracted).digest('base64')}'`));
+  assert.match(guide,/Integrations → Browser/);
+  assert.match(guide,/Integrations → Codex/);
+  assert.match(guide,/Register Codex/);
 });
