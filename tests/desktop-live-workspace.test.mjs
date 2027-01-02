@@ -11,6 +11,7 @@ import {
   projectActivity,
   filterActivity,
   deriveHomeSummary,
+  reconcileConnectionState,
   reconcileSelection,
   sanitizeUserMessage,
   userFacingError,
@@ -470,4 +471,49 @@ test('UI-06: code extension classifier separates monospace code from proportiona
   assert.equal(isCodeExtension('pptx'), false);
   assert.equal(isCodeExtension('md'), false);
   assert.equal(isCodeExtension('txt'), false);
+});
+
+test('HF-02: connection reconciliation prefers newer workspace status and rejects stale startup results', () => {
+  const initial = { session: 'unknown', ownership: 'owned', version: '0.10.1.12', connectionState: 'disconnected' };
+  const newerConnected = { connectionState: 'connected', version: '0.10.1.12', startedAt: 200 };
+  assert.equal(reconcileConnectionState(initial, 100, newerConnected).connectionState, 'connected');
+
+  // Genuine disconnect later also updates cleanly.
+  const newerDisconnected = { connectionState: 'disconnected', version: '0.10.1.12', startedAt: 300 };
+  assert.equal(
+    reconcileConnectionState({ ...initial, connectionState: 'connected' }, 250, newerDisconnected).connectionState,
+    'disconnected',
+  );
+
+  // Older workspace snapshot never overwrites a newer manual status check.
+  const stale = { connectionState: 'disconnected', version: '0.10.1.12', startedAt: 50 };
+  assert.equal(
+    reconcileConnectionState({ ...initial, connectionState: 'connected' }, 150, stale).connectionState,
+    'connected',
+  );
+
+  // Transient status error stays intact while a strictly newer snapshot restores Chrome state.
+  const err = { error: 'Unavailable' };
+  assert.deepEqual(reconcileConnectionState(err, 100, newerConnected), {
+    error: 'Unavailable',
+    connectionState: 'connected',
+  });
+  // Older or equal-time snapshot does not override a status error.
+  assert.deepEqual(reconcileConnectionState(err, 250, newerConnected), err);
+});
+
+test('HF-04: repeated activity attempts keep unique IDs and concise distinguishing details', () => {
+  const snapshot = sampleSnapshot();
+  const docId = 'a'.repeat(64);
+  snapshot.requests = [
+    { requestId: 'req-1', kind: 'document', state: 'failed', documentId: docId, courseId: '201', topicId: '101', key: 'document:101', title: 'Syllabus', code: 'NETWORK_ERROR', error: 'Network failed.', createdAt: NOW - 120_000, updatedAt: NOW - 120_000 },
+    { requestId: 'req-2', kind: 'document', state: 'failed', documentId: docId, courseId: '201', topicId: '101', key: 'document:101', title: 'Syllabus', code: 'ACCESS_DENIED', error: 'Denied.', createdAt: NOW - 60_000, updatedAt: NOW - 60_000 },
+  ];
+  const model = buildLibraryModel(snapshot);
+  const entries = projectActivity(snapshot, model, { paused: false, now: NOW });
+  assert.equal(entries.length, 2);
+  assert.notEqual(entries[0].id, entries[1].id);
+  assert.equal(entries[0].selectionId, entries[1].selectionId);
+  assert.match(entries[0].detailText, /Network error · 2 min ago/);
+  assert.match(entries[1].detailText, /Access denied · 1 min ago/);
 });

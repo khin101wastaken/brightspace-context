@@ -738,6 +738,56 @@ export function userFacingNextAction(job, { paused = false, chromeConnected } = 
   return sanitizeUserMessage(job.nextAction, 'Check the details and retry.');
 }
 
+export function reconcileConnectionState(statusResult, statusStartedAt, workspaceStatus) {
+  if (!statusResult) return statusResult;
+  if (!workspaceStatus || typeof workspaceStatus.connectionState !== 'string') return statusResult;
+  const valid = ['connected', 'disconnected', 'unpaired'];
+  if (!valid.includes(workspaceStatus.connectionState)) return statusResult;
+  const wsTime = typeof workspaceStatus.startedAt === 'number' ? workspaceStatus.startedAt : 0;
+  const stTime = typeof statusStartedAt === 'number' ? statusStartedAt : 0;
+  if (wsTime < stTime) return statusResult;
+  if ('error' in statusResult) {
+    // Preserve companion status error until a status check succeeds, while letting
+    // a strictly newer successful workspace snapshot restore the Chrome indicator.
+    return wsTime > stTime
+      ? { ...statusResult, connectionState: workspaceStatus.connectionState }
+      : statusResult;
+  }
+  const nextVersion =
+    typeof workspaceStatus.version === 'string' && workspaceStatus.version
+      ? workspaceStatus.version
+      : statusResult.version;
+  if (
+    statusResult.connectionState === workspaceStatus.connectionState &&
+    statusResult.version === nextVersion
+  ) {
+    return statusResult;
+  }
+  return {
+    ...statusResult,
+    connectionState: workspaceStatus.connectionState,
+    version: nextVersion,
+  };
+}
+
+function shortReason(error, code, status) {
+  if (code === 'NEEDS_LOGIN' || status === 'Waiting for auth') return 'Sign-in required';
+  if (code === 'ACCESS_DENIED') return 'Access denied';
+  if (code === 'CANCELLED') return 'Cancelled';
+  if (code === 'NETWORK_ERROR') return 'Network error';
+  if (code === 'RATE_LIMITED') return 'Rate limited';
+  if (code === 'TOO_LARGE') return 'Too large';
+  if (code === 'EXPIRED') return 'Expired';
+  if (code === 'EVICTED') return 'Removed from cache';
+  if (code === 'CATALOG_CHANGED') return 'Item changed';
+  if (code === 'UPDATE_EXTENSION') return 'Update extension';
+  if (typeof error === 'string' && error.trim()) {
+    const first = error.trim().split(/[.!?](?:\s|$)/)[0].trim();
+    return first.length > 56 ? `${first.slice(0, 53)}…` : first;
+  }
+  return status;
+}
+
 /**
  * @param {any} snapshot
  * @param {any} model
@@ -779,6 +829,18 @@ export function projectActivity(snapshot, model, { paused = false, chromeConnect
       ? userFacingError(job.code, job.error, { isSync })
       : null;
     const nextAction = userFacingNextAction(job, { paused, chromeConnected: connected });
+    const when = formatRelativeTime(timestamp, now);
+    const reason =
+      status === 'Failed' || status === 'Waiting for auth'
+        ? shortReason(error, job.code, status)
+        : status === 'Paused'
+          ? 'Retrieval paused'
+          : status === 'Queued'
+            ? 'Queued'
+            : status === 'Retrieving'
+              ? 'In progress'
+              : null;
+    const detailText = reason ? `${reason} · ${when}` : when;
     return {
       id: job.requestId,
       kind: job.kind || 'document',
@@ -791,7 +853,8 @@ export function projectActivity(snapshot, model, { paused = false, chromeConnect
       status,
       label,
       day: dayBucket(timestamp, now),
-      when: formatRelativeTime(timestamp, now),
+      when,
+      detailText,
       timestamp,
       createdAt: job.createdAt ?? null,
       updatedAt: job.updatedAt ?? null,

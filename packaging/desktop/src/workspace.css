@@ -463,6 +463,21 @@ progress {
   font-size: inherit;
   color: inherit;
 }
+.row .row-meta {
+  display: block;
+  margin: 0.12rem 0 0;
+  font-size: 0.8rem;
+  color: var(--subtle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+button.item.row:enabled:hover:not([aria-pressed='true']) {
+  background: #ffffff0c;
+}
+.light button.item.row:enabled:hover:not([aria-pressed='true']) {
+  background: #e8e4f3;
+}
 .folder.nested {
   font-weight: 500;
 }
@@ -639,12 +654,12 @@ dialog.reader-dialog[open] {
   max-width: none;
 }
 .reader-text-stage {
-  max-width: 74ch;
+  max-width: min(100%, 960px);
   margin: 0 auto;
   background: var(--rail);
   border: 1px solid var(--line);
   border-radius: 8px;
-  padding: 1.6rem 2rem;
+  padding: 2rem 2.5rem;
 }
 .reader-text-note {
   margin: 0 0 1.2rem;
@@ -659,12 +674,17 @@ dialog.reader-dialog[open] {
   color: inherit;
 }
 .reader-text-body.reader-text-prose {
-  font-size: 16px;
-  line-height: 1.62;
+  font-size: 16.5px;
+  line-height: 1.65;
 }
 .reader-text-body.reader-text-code {
-  font-size: 14px;
+  font-size: 14.5px;
   line-height: 1.55;
+}
+@media (max-width: 700px) {
+  .reader-text-stage {
+    padding: 1.1rem 1.25rem;
+  }
 }
 .reader-footer {
   display: flex;

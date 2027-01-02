@@ -682,7 +682,11 @@ pub fn parse_retrieval_from_status(body: &[u8]) -> Result<Option<bool>, &'static
     if state == "unpaired" {
         return Ok(None);
     }
-    Ok(obj.get("automaticRetrieval").and_then(serde_json::Value::as_bool))
+    // Companion reports `automaticRetrieval` (enabled). Desktop IPC uses `paused` (!enabled).
+    Ok(obj
+        .get("automaticRetrieval")
+        .and_then(serde_json::Value::as_bool)
+        .map(|enabled| !enabled))
 }
 
 pub fn parse_retrieval_reply(body: &[u8], requested: bool) -> Result<bool, &'static str> {
@@ -1613,6 +1617,43 @@ mod tests {
         let no_ct = b"HTTP/1.0 200 OK\r\n\r\n{}";
         assert_eq!(parse_http_json_response(no_ct), Err("invalid"));
         assert_eq!(parse_retrieval_reply(br#"{"enabled":false}"#, true), Err("unavailable"));
+        assert_eq!(
+            parse_retrieval_from_status(br#"{"connectionState":"connected","automaticRetrieval":true}"#),
+            Ok(Some(false))
+        );
+        assert_eq!(
+            parse_retrieval_from_status(br#"{"connectionState":"connected","automaticRetrieval":false}"#),
+            Ok(Some(true))
+        );
+        assert_eq!(
+            parse_retrieval_from_status(br#"{"connectionState":"disconnected","automaticRetrieval":true}"#),
+            Ok(Some(false))
+        );
+        assert_eq!(
+            parse_retrieval_from_status(br#"{"connectionState":"connected"}"#),
+            Ok(None)
+        );
+        assert_eq!(
+            parse_retrieval_from_status(br#"{"connectionState":"connected","automaticRetrieval":null}"#),
+            Ok(None)
+        );
+        assert_eq!(
+            parse_retrieval_from_status(br#"{"connectionState":"unpaired","automaticRetrieval":true}"#),
+            Ok(None)
+        );
+        assert_eq!(
+            parse_retrieval_from_status(br#"{"connectionState":"connected","automaticRetrieval":"true"}"#),
+            Ok(None)
+        );
+        // Write path and read path must agree on the paused contract.
+        assert_eq!(
+            parse_retrieval_reply(br#"{"enabled":true}"#, true).map(|enabled| Some(!enabled)),
+            parse_retrieval_from_status(br#"{"connectionState":"connected","automaticRetrieval":true}"#)
+        );
+        assert_eq!(
+            parse_retrieval_reply(br#"{"enabled":false}"#, false).map(|enabled| Some(!enabled)),
+            parse_retrieval_from_status(br#"{"connectionState":"connected","automaticRetrieval":false}"#)
+        );
         assert_eq!(parse_exports_reply(br#"{"allowTemporaryExports":false}"#, true), Err("unavailable"));
         assert_eq!(
             parse_analytics_reply(br#"{"analytics":{"configured":true,"enabled":false}}"#, true),

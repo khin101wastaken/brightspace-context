@@ -264,15 +264,34 @@ function Home({
   useEffect(() => {
     document.title = 'Brightspace Context — ' + page + titleSuffix;
   }, [page, titleSuffix]);
+  const workspace = useWorkspace(isProduction);
+  const workspaceConnStatus = useMemo(
+    () =>
+      isProduction && workspace.snapshot
+        ? {
+            connectionState: workspace.snapshot.connectionState,
+            version: workspace.snapshot.version,
+            startedAt: workspace.snapshotStartedAt,
+          }
+        : null,
+    [isProduction, workspace.snapshot, workspace.snapshotStartedAt],
+  );
   const observe =
     !demo && !!status && 'ownership' in status && status.ownership === 'owned' &&
     (page === 'Settings' || page === 'Activity' || page === 'Home' || page === 'Library');
   const retrieval = useRetrieval(demo, observe);
-  const live = useCompanion(status, demo ? retrieval.paused : null, appMode);
+  const live = useCompanion(
+    status,
+    demo ? retrieval.paused : null,
+    appMode,
+    workspaceConnStatus,
+    isProduction ? () => workspace.refresh(true) : undefined,
+  );
   const sync = useDemoCatalog(demo, live?.loading ?? false);
-  const workspace = useWorkspace(isProduction);
   const [liveDocId, setLiveDocId] = useState<string | null>(null);
   const [liveEventId, setLiveEventId] = useState<string | null>(null);
+  const [liveHomeEventId, setLiveHomeEventId] = useState<string | null>(null);
+  const [revealNotice, setRevealNotice] = useState<string | null>(null);
   const [forcedExpand, setForcedExpand] = useState<string[]>([]);
   const [copyFeedback, setCopyFeedback] = useState('');
   const liveModel = useMemo(
@@ -308,6 +327,9 @@ function Home({
   useEffect(() => {
     if (!isProduction) return;
     setLiveEventId((current) =>
+      current && liveActivityEntries.some((entry) => entry.id === current) ? current : null,
+    );
+    setLiveHomeEventId((current) =>
       current && liveActivityEntries.some((entry) => entry.id === current) ? current : null,
     );
   }, [isProduction, liveActivityEntries]);
@@ -383,8 +405,14 @@ function Home({
     if (next !== 'Activity') {
       setLiveEventId(null);
     }
+    if (next !== 'Home') {
+      setLiveHomeEventId(null);
+    }
     if (next !== 'Home' && next !== 'Library') {
       setLiveDocId(null);
+    }
+    if (next !== 'Library') {
+      setRevealNotice(null);
     }
     navigate(next);
   }
@@ -394,15 +422,53 @@ function Home({
     go('Library');
     requestAnimationFrame(() => document.getElementById(id)?.focus());
   }
-  function revealLive(selectionId: string | null, expandIds: string[] = [], focusId?: string) {
+  function revealLive(
+    selectionId: string | null,
+    expandIds: string[] = [],
+    focusId?: string,
+    isOrphan = false,
+  ) {
     setLiveEventId(null);
-    setForcedExpand(expandIds);
+    setLiveHomeEventId(null);
+    setRevealNotice(
+      !selectionId && !focusId
+        ? "This file isn't in the current semester catalog or local cache."
+        : null,
+    );
+    const nextExpand = isOrphan
+      ? ['__orphan__', ...expandIds]
+      : expandIds.length
+        ? expandIds
+        : ['__clear__'];
+    setForcedExpand(nextExpand);
     setLiveDocId(selectionId);
     navigate('Library');
     const targetId = focusId || selectionId;
     if (targetId) {
       requestAnimationFrame(() =>
-        requestAnimationFrame(() => document.getElementById(targetId)?.focus()),
+        requestAnimationFrame(() => {
+          const el = document.getElementById(targetId);
+          if (el) {
+            el.scrollIntoView({ block: 'nearest' });
+            el.focus();
+            if (isOrphan) {
+              setRevealNotice('Showing cached copy outside the current semester catalog.');
+            }
+          } else if (isOrphan) {
+            const orphanGroup = document.getElementById('orphan-cached-group');
+            if (orphanGroup) {
+              orphanGroup.scrollIntoView({ block: 'nearest' });
+              orphanGroup.focus();
+              setRevealNotice(
+                "Cached documents are outside the current semester catalog, and this file wasn't found.",
+              );
+            } else {
+              setRevealNotice("This cached file isn't available in the current Library view.");
+            }
+          } else if (selectionId) {
+            setRevealNotice("This file isn't in the current semester catalog.");
+          }
+        }),
       );
     }
   }
@@ -470,8 +536,18 @@ function Home({
   function dismiss() {
     if (isProduction) {
       if (timeline) setLiveEventId(null);
-      else setLiveDocId(null);
-      if (selected) document.getElementById(timeline ? `activity-${selected}` : selected)?.focus();
+      else {
+        setLiveDocId(null);
+        setLiveHomeEventId(null);
+      }
+      if (selected) {
+        const focusTarget = timeline
+          ? `activity-${selected}`
+          : home && liveHomeEventId
+            ? `home-ev-${liveHomeEventId}`
+            : selected;
+        document.getElementById(focusTarget)?.focus();
+      }
       return;
     }
     if (home) set(reduce(state, { type: 'dismiss' }));
@@ -489,23 +565,48 @@ function Home({
       else if (
         (cached || isProduction) &&
         ['ArrowDown', 'ArrowUp'].includes(e.key) &&
-        !(e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement)
+        !(
+          e.target instanceof HTMLInputElement ||
+          e.target instanceof HTMLSelectElement ||
+          e.target instanceof HTMLTextAreaElement
+        )
       ) {
-        const rows = Array.from(document.querySelectorAll<HTMLButtonElement>('article .item'));
+        const isLiveLibrary = isProduction && browsing;
+        const selector = isLiveLibrary
+          ? 'article button.folder:not([disabled]), article button.item:not([disabled])'
+          : 'article .item:not([disabled])';
+        const rows = Array.from(document.querySelectorAll<HTMLButtonElement>(selector)).filter(
+          (el) => el.offsetParent !== null,
+        );
         if (!rows.length) return;
         e.preventDefault();
         const delta = e.key === 'ArrowDown' ? 1 : -1;
-        const domId = isProduction && timeline && selected ? `activity-${selected}` : selected;
+        if (isLiveLibrary) {
+          // Use actual keyboard focus in Library and move focus without opening Details.
+          let index = rows.indexOf(document.activeElement as HTMLButtonElement);
+          if (index < 0) index = delta === 1 ? -1 : rows.length;
+          const next = rows[Math.max(0, Math.min(rows.length - 1, index + delta))];
+          next.scrollIntoView({ block: 'nearest' });
+          next.focus();
+          return;
+        }
+        const domId =
+          isProduction && timeline && selected
+            ? `activity-${selected}`
+            : isProduction && home && liveHomeEventId
+              ? `home-ev-${liveHomeEventId}`
+              : selected;
         let index = rows.findIndex((r) => r.id === domId);
         if (index < 0) index = delta === 1 ? -1 : rows.length;
         const next = rows[Math.max(0, Math.min(rows.length - 1, index + delta))];
+        next.scrollIntoView({ block: 'nearest' });
         next.click();
         next.focus();
       }
     }
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [state, page, selected, isProduction, timeline, cached]);
+  }, [state, page, selected, isProduction, timeline, browsing, home, liveHomeEventId, cached]);
   const results: readonly FileItem[] = cached ? findFiles(query) : [];
   const time = synced ? 'Just now' : '12 min ago';
   return (
@@ -571,7 +672,12 @@ function Home({
                   onResumeRetrieval={toggle}
                   goIntegrations={() => go('Integrations')}
                   selected={liveDocId}
-                  choose={setLiveDocId}
+                  choose={(id) => {
+                    setRevealNotice(null);
+                    setLiveDocId(id);
+                  }}
+                  revealNotice={revealNotice}
+                  onDismissRevealNotice={() => setRevealNotice(null)}
                   forcedExpand={forcedExpand}
                   onClearForcedExpand={() => setForcedExpand([])}
                 />
@@ -585,7 +691,15 @@ function Home({
                   resumeDisabled={pauseDisabled}
                   onResumeRetrieval={toggle}
                   selected={liveDocId}
-                  choose={setLiveDocId}
+                  selectedEventId={liveHomeEventId}
+                  choose={(id) => {
+                    setLiveHomeEventId(null);
+                    setLiveDocId(id);
+                  }}
+                  chooseEvent={(evId, docSelectionId) => {
+                    setLiveHomeEventId(evId);
+                    setLiveDocId(docSelectionId);
+                  }}
                   viewAll={() => go('Activity')}
                   goIntegrations={() => go('Integrations')}
                 />
@@ -596,10 +710,14 @@ function Home({
                 item={liveSelectedDoc}
                 showInLibrary={timeline || home}
                 onShowInLibrary={() =>
-                  revealLive(liveSelectedDoc.selectionId, [
-                    `course:${liveSelectedDoc.courseId}`,
-                    ...liveSelectedDoc.ancestorModuleIds,
-                  ])
+                  revealLive(
+                    liveSelectedDoc.selectionId,
+                    liveSelectedDoc.orphan
+                      ? []
+                      : [`course:${liveSelectedDoc.courseId}`, ...liveSelectedDoc.ancestorModuleIds],
+                    liveSelectedDoc.selectionId,
+                    liveSelectedDoc.orphan,
+                  )
                 }
                 onRetrieve={
                   liveSelectedDoc.key
@@ -829,6 +947,7 @@ function Home({
                     picked.selectionId,
                     picked.expandModuleIds,
                     picked.selectionId || picked.id,
+                    Boolean(picked.selectionId?.startsWith('cache:')),
                   );
                 }}
               />

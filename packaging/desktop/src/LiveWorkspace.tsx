@@ -36,6 +36,7 @@ import {
   formatDateTime,
   getSemesterOptions,
   isCodeExtension,
+  sanitizeUserMessage,
   searchWorkspace,
 } from './live-workspace.mjs';
 import type { PreviewResult, useWorkspace } from './useWorkspace';
@@ -107,6 +108,7 @@ export type LiveActivityEntry = {
   label: string;
   day: string;
   when: string;
+  detailText: string;
   timestamp: number | null;
   createdAt: number | null;
   updatedAt: number | null;
@@ -241,11 +243,19 @@ function UnsyncedSemesterState({
       <button
         className="primary"
         disabled={disabled}
+        title={
+          paused
+            ? 'Resume retrieval to sync this semester.'
+            : chromeState === 'Unpaired'
+              ? 'Pair Chrome to sync this semester.'
+              : undefined
+        }
         onClick={() => void workspace.syncNow(semesterId, true)}
       >
         <RefreshCw />
         {syncing ? 'Syncing…' : 'Sync semester'}
       </button>
+      {paused && <small>Resume retrieval to sync this semester.</small>}
     </div>
   );
 }
@@ -1004,6 +1014,7 @@ function SemesterHeading({
   subtitle,
   syncDisabled,
   syncLabel,
+  syncTitle,
   hideSyncButton,
 }: {
   workspace: WorkspaceHook;
@@ -1011,6 +1022,7 @@ function SemesterHeading({
   subtitle: string;
   syncDisabled: boolean;
   syncLabel: string;
+  syncTitle?: string;
   hideSyncButton?: boolean;
 }) {
   const options = getSemesterOptions(workspace.snapshot);
@@ -1055,6 +1067,7 @@ function SemesterHeading({
         <button
           className="primary"
           disabled={syncDisabled}
+          title={syncTitle}
           onClick={() => void workspace.syncNow(selectedOption?.semesterId ?? null, true)}
         >
           <RefreshCw />
@@ -1074,7 +1087,9 @@ export function LiveHome({
   resumeDisabled,
   onResumeRetrieval,
   selected,
+  selectedEventId,
   choose,
+  chooseEvent,
   viewAll,
   goIntegrations,
 }: {
@@ -1106,7 +1121,9 @@ export function LiveHome({
   resumeDisabled?: boolean;
   onResumeRetrieval?: () => void;
   selected: string | null;
+  selectedEventId?: string | null;
   choose: (id: string | null) => void;
+  chooseEvent?: (evId: string, docSelectionId: string | null) => void;
   viewAll: () => void;
   goIntegrations: () => void;
 }) {
@@ -1141,6 +1158,13 @@ export function LiveHome({
         subtitle={subtitle}
         syncDisabled={syncDisabled}
         syncLabel={activeSync ? 'Syncing…' : hasSyncTarget ? 'Sync now' : 'Discover terms'}
+        syncTitle={
+          paused
+            ? 'Resume retrieval to sync.'
+            : chromeState === 'Unpaired'
+              ? 'Pair Chrome to sync.'
+              : undefined
+        }
         hideSyncButton={home.isUnsyncedSelection}
       />
       <WorkspaceStatusNotice
@@ -1184,12 +1208,14 @@ export function LiveHome({
               {home.recentActivity.map((ev) => (
                 <button
                   key={ev.id}
-                  id={ev.selectionId ?? `ev-${ev.id}`}
+                  id={`home-ev-${ev.id}`}
                   className="item row"
-                  aria-pressed={Boolean(ev.selectionId && selected === ev.selectionId)}
+                  aria-pressed={selectedEventId === ev.id}
                   onClick={() => {
-                    if (ev.selectionId) choose(ev.selectionId);
-                    else viewAll();
+                    if (ev.selectionId) {
+                      if (chooseEvent) chooseEvent(ev.id, ev.selectionId);
+                      else choose(ev.selectionId);
+                    } else viewAll();
                   }}
                 >
                   {ev.item ? (
@@ -1199,8 +1225,13 @@ export function LiveHome({
                   ) : (
                     <RefreshCw className="sync" />
                   )}
-                  <span className="row-label">{ev.label}</span>
-                  <span>{ev.when}</span>
+                  <span className="row-label">
+                    {ev.label}
+                    {ev.status !== 'Completed' && (
+                      <small className="row-meta">{ev.detailText}</small>
+                    )}
+                  </span>
+                  <span>{ev.status === 'Completed' ? ev.when : ev.status}</span>
                 </button>
               ))}
             </>
@@ -1248,6 +1279,8 @@ export function LiveLibrary({
   goIntegrations,
   selected,
   choose,
+  revealNotice,
+  onDismissRevealNotice,
   forcedExpand,
   onClearForcedExpand,
 }: {
@@ -1261,6 +1294,8 @@ export function LiveLibrary({
   goIntegrations?: () => void;
   selected: string | null;
   choose: (id: string | null) => void;
+  revealNotice?: string | null;
+  onDismissRevealNotice?: () => void;
   forcedExpand: string[];
   onClearForcedExpand: () => void;
 }) {
@@ -1282,22 +1317,25 @@ export function LiveLibrary({
     setQuery('');
     setExt('');
     setStatusFilter('all');
-    setOpenCourses((prev) => {
-      const next = new Set(prev);
-      for (const id of forcedExpand) {
-        if (id.startsWith('course:')) next.add(id.slice('course:'.length));
-        else {
-          const parts = id.split(':');
-          if (parts.length >= 2) next.add(parts[1]);
+    const expandTargets = forcedExpand.filter((id) => id !== '__orphan__' && id !== '__clear__');
+    if (expandTargets.length) {
+      setOpenCourses((prev) => {
+        const next = new Set(prev);
+        for (const id of expandTargets) {
+          if (id.startsWith('course:')) next.add(id.slice('course:'.length));
+          else {
+            const parts = id.split(':');
+            if (parts.length >= 2) next.add(parts[1]);
+          }
         }
-      }
-      return next;
-    });
-    setOpenModules((prev) => {
-      const next = new Set(prev);
-      for (const id of forcedExpand) if (!id.startsWith('course:')) next.add(id);
-      return next;
-    });
+        return next;
+      });
+      setOpenModules((prev) => {
+        const next = new Set(prev);
+        for (const id of expandTargets) if (!id.startsWith('course:')) next.add(id);
+        return next;
+      });
+    }
     onClearForcedExpand();
   }, [forcedExpand, onClearForcedExpand]);
 
@@ -1398,6 +1436,13 @@ export function LiveLibrary({
         subtitle={subtitle}
         syncDisabled={syncDisabled}
         syncLabel={activeSync ? 'Syncing…' : 'Sync now'}
+        syncTitle={
+          paused
+            ? 'Resume retrieval to sync.'
+            : chromeState === 'Unpaired'
+              ? 'Pair Chrome to sync.'
+              : undefined
+        }
         hideSyncButton={model.isUnsyncedSelection}
       />
       <WorkspaceStatusNotice
@@ -1410,6 +1455,16 @@ export function LiveLibrary({
         canResume={canResume}
         goIntegrations={goIntegrations}
       />
+      {revealNotice && (
+        <div className="notice" role="status">
+          <span>{revealNotice}</span>
+          {onDismissRevealNotice && (
+            <button onClick={onDismissRevealNotice} aria-label="Dismiss notice">
+              Dismiss
+            </button>
+          )}
+        </div>
+      )}
       {model.isUnsyncedSelection && model.selectedSemester ? (
         <UnsyncedSemesterState
           title={model.selectedSemester.title}
@@ -1556,7 +1611,8 @@ export function LiveLibrary({
                 {expanded &&
                   (course.status === 'failed' && !items.length ? (
                     <p className="live-note" role="status">
-                      {course.error || 'Could not scan this course.'}
+                      {sanitizeUserMessage(course.error, 'Could not scan this course.') ||
+                        'Could not scan this course.'}
                     </p>
                   ) : (
                     renderTree(items, null, 1)
@@ -1565,7 +1621,7 @@ export function LiveLibrary({
             );
           })}
           {filtered.orphanCached.length > 0 && (
-            <div>
+            <div id="orphan-cached-group" tabIndex={-1}>
               <div className="folder">
                 <Lock />
                 <span className="row-label">Cached outside current semester</span>
@@ -1684,7 +1740,12 @@ export function LiveActivity({
                   ) : (
                     <RefreshCw className="sync" />
                   )}
-                  <span className="row-label">{e.label}</span>
+                  <span className="row-label">
+                    {e.label}
+                    {e.status !== 'Completed' && (
+                      <small className="row-meta">{e.detailText}</small>
+                    )}
+                  </span>
                   <span>{e.status === 'Completed' ? e.when : e.status}</span>
                   {e.progress && (e.status === 'Retrieving' || e.status === 'Queued') && (
                     <progress

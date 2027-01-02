@@ -1,6 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Copy, RefreshCw, SquareTerminal } from 'lucide-react';
+import { reconcileConnectionState } from './live-workspace.mjs';
 
 export type AppMode = 'fixture' | 'isolated' | 'production';
 export type CodexState =
@@ -37,7 +38,9 @@ type Health = {
   version: string;
   connectionState: 'connected' | 'unpaired' | 'disconnected';
 };
-type Result = Health | { error: string };
+type Result =
+  | Health
+  | { error: string; connectionState?: 'connected' | 'disconnected' | 'unpaired' };
 
 export async function getAppMode(): Promise<AppMode> {
   if (!isTauri()) return 'fixture';
@@ -64,13 +67,22 @@ export async function getStatus(): Promise<Result | null> {
   }
 }
 
+export type WorkspaceConnectionStatus = {
+  connectionState: 'connected' | 'disconnected' | 'unpaired';
+  version?: string;
+  startedAt: number;
+};
+
 export function useCompanion(
   initial: Result | null,
   paused: boolean | null,
   appMode: AppMode = 'isolated',
+  workspaceStatus?: WorkspaceConnectionStatus | null,
+  onRefreshWorkspace?: () => Promise<unknown>,
 ) {
   const production = appMode === 'production';
   const [result, set] = useState(initial);
+  const resultStartedAtRef = useRef(0);
   const [loading, busy] = useState(false);
   const [checked, mark] = useState(false);
   const [registration, setRegistration] = useState('Unknown');
@@ -189,7 +201,12 @@ export function useCompanion(
   async function refresh() {
     if (loading) return;
     busy(true);
-    const next = await getStatus();
+    const startedAt = performance.now();
+    const [next] = await Promise.all([
+      getStatus(),
+      production && onRefreshWorkspace ? onRefreshWorkspace().catch(() => null) : Promise.resolve(null),
+    ]);
+    resultStartedAtRef.current = startedAt;
     set(next ?? { error: 'Unavailable' });
     if (next && 'session' in next && next.session !== 'unknown') {
       await checkRegistration(false);
@@ -208,19 +225,22 @@ export function useCompanion(
     mark(true);
   }
   if (!result) return null;
+  const effectiveResult: Result = production
+    ? reconcileConnectionState(result, resultStartedAtRef.current, workspaceStatus)
+    : result;
   const chrome = paused
     ? 'Paused'
-    : 'error' in result
-      ? 'Unknown'
-      : { connected: 'Connected', disconnected: 'Disconnected', unpaired: 'Unpaired' }[
-          result.connectionState
-        ];
+    : 'connectionState' in effectiveResult && effectiveResult.connectionState
+      ? { connected: 'Connected', disconnected: 'Disconnected', unpaired: 'Unpaired' }[
+          effectiveResult.connectionState
+        ]
+      : 'Unknown';
   return {
     chrome,
     refresh,
     loading,
     checked,
-    result,
+    result: effectiveResult,
     registration: production ? codexLabels[codexState] : registration,
     register,
     pairingCode: production ? pairingCode : null,

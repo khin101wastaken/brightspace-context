@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { sanitizeUserMessage } from './live-workspace.mjs';
 
 export type WorkspaceEntry = {
   key: string;
@@ -149,6 +150,7 @@ export type PreviewResult =
 
 export function useWorkspace(enabled: boolean) {
   const [snapshot, setSnapshot] = useState<WorkspaceSnapshot | null>(null);
+  const [snapshotStartedAt, setSnapshotStartedAt] = useState<number>(0);
   const [loading, setLoading] = useState(enabled);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -163,12 +165,14 @@ export function useWorkspace(enabled: boolean) {
     if (!enabled) return;
     if (activeReadRef.current && !force) return;
     const gen = ++readGenRef.current;
+    const startedAt = performance.now();
     activeReadRef.current = true;
     setRefreshing(true);
     try {
       const next = await invoke<WorkspaceSnapshot>('workspace_snapshot');
       if (gen !== readGenRef.current) return;
       setSnapshot(next);
+      setSnapshotStartedAt(startedAt);
       setError(null);
       setSelectedSemesterId((current) => {
         if (current && next.semesters.some((s) => s.semesterId === current)) return current;
@@ -240,7 +244,8 @@ export function useWorkspace(enabled: boolean) {
         await refresh(true);
         return true;
       } catch (reason) {
-        setActionError(typeof reason === 'string' && reason.trim() ? reason : fallback);
+        const raw = typeof reason === 'string' && reason.trim() ? reason : fallback;
+        setActionError(sanitizeUserMessage(raw, fallback) ?? fallback);
         return false;
       } finally {
         actionBusyRef.current = false;
@@ -319,6 +324,7 @@ export function useWorkspace(enabled: boolean) {
 
   return {
     snapshot,
+    snapshotStartedAt,
     loading,
     refreshing,
     error,
