@@ -1,5 +1,48 @@
 # Brightspace Context · Engineering handoff
-**1 January 2027 · Phase 5 complete (`a889c65`) · `0.10.1.10` installer ready (NOT installed) · `0.10.1.9` remains installed**
+**1 January 2027 · Phase 6 complete (`901bc6b`) · `0.10.1.11` installer ready (NOT installed) · `0.10.1.10` remains installed**
+
+## Phase 6 closeout & `0.10.1.11` candidate (`codex/tauri-desktop`)
+**Code & CI commit: `901bc6b` (`901bc6bf4943426b1444c35e74f6512d2a150338`), pushed to `origin/codex/tauri-desktop`.** Refinement milestone (UI-01 through UI-08) complete; zero new dependencies, IPC endpoints, backend services, or persistent schemas. Keep unattended orchestration parked pending [H01–H05](HELIUM-AUDIT-PLAN.md).
+
+- **Installed vs. prepared (explicit distinction):**
+  - **Currently installed (dogfooding, restored & running):** `0.10.1.10` (`a889c65`), `%USERPROFILE%\BrightspaceContext\cache` untouched.
+  - **Prepared local candidate (NOT installed):** `0.10.1.11` (`901bc6b`, unsigned Windows x64 Tauri shell; Chrome extension remains `0.10.1.4`).
+- **Clean unsigned Windows `0.10.1.11` installer (`sourceCommit: 901bc6bf4943426b1444c35e74f6512d2a150338`, `sourceDirty: false`):**
+  - Artifact: `dist/BrightspaceContext-0.10.1.11-windows-x64-setup.exe`
+  - SHA-256: `f04275f2ede15f404904adcc76ab43c014acfb174fb60d512a5e1585b5dc01b6`
+  - Payload: `.cache/windows-installer/0.10.1.11-3d2c91ca-2339-4f77-8363-8d3711a0c09e/payload` (bundled Node `22.23.4`, `desktopShell: tauri`, `extensionVersion: 0.10.1.4`).
+- **Rollback installer (`0.10.1.10`):**
+  - Artifact: `dist/BrightspaceContext-0.10.1.10-windows-x64-setup.exe`
+  - SHA-256: `7a035c5165eba936925dda11c028f04ae2f8db937964ab7ea1e226835ef20458`
+  - Procedure: Quit `Brightspace Context` from the tray or `Settings → Quit`, run `BrightspaceContext-0.10.1.10-windows-x64-setup.exe` (preserves `%USERPROFILE%\BrightspaceContext\cache` and vault files), restart open MCP/Codex clients if needed, and reopen `Brightspace Context`. (`0.10.1.9` SHA-256 `8e71a186...` also remains retained.)
+- **Completed UI corrections (UI-01 – UI-08):**
+  - **UI-01:** Fixed `pickSemester()` / `buildLibraryModel()` so discovered unsynced semesters never fall back to another saved term or leak another term's courses, counts, or cached orphans (including default `preferredSemesterId: null` when no semesters are saved); added shared `UnsyncedSemesterState` with explicit **Sync semester** action on Home & Library and snug `.semester-select` chevron.
+  - **UI-02:** Cleared stale doc/event selections on unrelated navigation, gated `LiveInspector`/`Inspector` on `Home | Library` and `LiveEventDetails`/`EventDetails` on `Activity`, preserved `Show in Library`, and blocked global Escape/arrow keys while any modal `<dialog open>` is active.
+  - **UI-03:** Wired `Help` to existing `open_setup_guide` (with separate info fallback, never Commands); added tooltips on all nav buttons and a left violet active accent bar.
+  - **UI-04:** Fixed `extensionOf()` to read only authoritative `extension`/`fileName` metadata (ignoring numbered human titles like `1.1`, `1.2 VECTORS`, `2.3 PROJECTION EXAMPLE`), added visible filter dropdown labels, active filter chips (`Type: DOCX ×`, `Status: Cached ×`), `Clear filters`, graceful `Other` option, and distinct filtered no-match empty state.
+  - **UI-05:** Added shared `WorkspaceStatusNotice` showing distinct Companion, Chrome connectivity, Brightspace auth (`Retry sign-in`), and Paused (`Resume retrieval`) notices across Home, Library, and Activity (stacking sign-in + paused cleanly; removing duplicate Activity header buttons); added `sanitizeUserMessage` / `userFacingError` / `userFacingNextAction` translating internal MCP tool-call syntax (including quoted JSON args); collapsed raw internal code under `Technical details`; clarified Chrome connected ≠ Brightspace verified.
+  - **UI-06:** Added **Expand preview** modal `<dialog class="reader-dialog">` inside `LiveInspector` reusing existing image/text preview state, CSS-only zoom (`50%`–`300%`, `Fit width`, scroll-safe `flex-start` + `margin: 0 auto` stage), prev/next + keyboard arrows, Page/Slide vs Extracted text tabs, `16px / 1.62` proportional prose vs monospace code, bounded `Load more`, status-aware footer labels on failure, and zero downloads/exports.
+  - **UI-07:** Measured density/contrast refinement (`14–15px` body, WCAG AA `--muted`/`--subtle`, `34px+` buttons, `38px` nav rows, `32px+` close buttons, distinct disabled styling, visible `Copy link` label, left-aligned background status, light-theme notice-button hover contrast, fixed collapsed-rail `nav footer > span` overflow, removed stray progress bar on completed syncs).
+  - **UI-08:** Top-anchored `Commands` dialog (`0px` input vertical shift vs `350.8px` baseline), bounded scrolling results, persistent hint footer, and focus restore on close.
+- **Codex review status (`1/1` spent, closed — do not re-review):**
+  - Record: `.cache/reviews/phase6_ui_cleanup.json` (`gpt-6.3-astra` medium, cold read-only, 112,291-byte diff SHA-256 `2d3d03bece60c8abcde1e803c907d70d61eb3aed9901904734afba8c24291031`).
+  - Verdict: **`HOLD`** (0 High, 3 Medium: M1 zoomed left-edge clipping, M2 default discovered-only unsynced term, M3 active filter focus outline; 3 Low: L1 light-theme notice button hover contrast, L2 reader footer loading label on error, L3 quoted JSON MCP args in sanitizer).
+  - **1/1 targeted repair applied and verified locally** (M1–M3, L1–L3 all fixed with targeted regression tests and Playwright probes).
+- **CI & verification on `901bc6b`:**
+  - GitHub Actions `Checks` (`53246522484`, **2m19s**): **passed**.
+  - GitHub Actions `macOS installer preview` (`53246522462`, **1m21s**): **passed**.
+  - `npm run check`, `npm run quality`, `git diff --check`: **passed**.
+  - Root `npm test`: **417/417 passed** (run on `0.10.1.11` before final desktop-only review repair).
+  - Desktop `npm --prefix packaging/desktop test`: **124/124 passed** (including new UI-01/UI-04/UI-05/UI-06/M2/L3 tests).
+  - Desktop `npm --prefix packaging/desktop run build` & `test:ui`: **4/4 viewports passed** (`1586`, `1101`, `710`, `360`).
+  - Live-mode mocked Playwright (`verify-ui06.mjs`, `verify-repairs.mjs`, `light-check.mjs`): **4/4 viewports, 0 errors, 0 overflow, all UI probes + M1/M3/L1 green**, dark & light screenshots inspected.
+  - Rust `cargo test --offline` (MSVC): **18/18 passed**.
+  - `node scripts/smoke-windows.js`: **passed** (10s, exit `0`).
+  - Native Windows disposable-profile UI acceptance (`0.10.1.11` payload): **passed** (exit `0`; `Integrations` `Version 0.10.1.11`, `Help` tooltip, `Home` unpaired, `Library` empty/no Details, `Activity` empty, `Settings` `Version 0.10.1.11`/no Details, clean `Quit`; installed `0.10.1.10` gracefully stopped and restored running).
+- **Untested / remaining notes:**
+  - Real signed-in NYU live data dogfooding in `0.10.1.11` (including real multi-page PDF/PPTX/DOCX expanded preview and real unsynced semester switch) awaiting personal installation.
+  - WebView2 memory optimization remains intentionally separate from this release.
+  - Pairing code async text settled after the `Version 0.10.1.11` check in the disposable-profile UIA run (Rust `production.rs` unchanged).
 
 ## Phase 5 closeout & `0.10.1.10` candidate (`codex/tauri-desktop`)
 **Code & CI commit: `a889c65` (`a889c65d6facf1b663495130c1d38958cc839895`), pushed to `origin/codex/tauri-desktop`.** Feature development for Phase 5 is closed. Keep unattended orchestration parked pending [H01–H05](HELIUM-AUDIT-PLAN.md). `background.json` default remains `false` (user's live profile has `background: true`, preserved).
