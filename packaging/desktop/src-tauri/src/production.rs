@@ -9,9 +9,75 @@ use std::{
 
 pub const SETUP_URL: &str = "https://brightspace-context.khin101.chatgpt.site/setup/";
 pub const MAX_BODY_BYTES: usize = 262_144;
+pub const STARTUP_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const MAX_BG_BYTES: usize = 256;
 const BG_FILE: &str = "background.json";
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug, Clone, Copy, Default)]
+struct ReadyState {
+    port: u16,
+    exited: bool,
+}
+
+pub struct ReadySignal {
+    state: std::sync::Mutex<ReadyState>,
+    changed: std::sync::Condvar,
+}
+
+impl Default for ReadySignal {
+    fn default() -> Self {
+        Self {
+            state: std::sync::Mutex::new(ReadyState::default()),
+            changed: std::sync::Condvar::new(),
+        }
+    }
+}
+
+impl ReadySignal {
+    pub fn set_port(&self, port: u16) {
+        if port < 1024 {
+            return;
+        }
+        if let Ok(mut guard) = self.state.lock() {
+            if !guard.exited {
+                guard.port = port;
+                self.changed.notify_all();
+            }
+        }
+    }
+
+    pub fn mark_exited(&self) {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.exited = true;
+            self.changed.notify_all();
+        }
+    }
+
+    pub fn wait_port(&self, timeout: std::time::Duration) -> Result<u16, &'static str> {
+        let deadline = std::time::Instant::now() + timeout;
+        let mut guard = self.state.lock().map_err(|_| "unavailable")?;
+        loop {
+            if guard.exited {
+                return Err("unavailable");
+            }
+            if guard.port >= 1024 {
+                return Ok(guard.port);
+            }
+            let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) else {
+                return Err("unavailable");
+            };
+            if remaining.is_zero() {
+                return Err("unavailable");
+            }
+            let (next, _) = self
+                .changed
+                .wait_timeout(guard, remaining)
+                .map_err(|_| "unavailable")?;
+            guard = next;
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppMode {
@@ -598,10 +664,7 @@ pub mod win32 {
         os::windows::process::CommandExt,
         process::{Child, ChildStdin, Command, Stdio},
         ptr,
-        sync::{
-            atomic::{AtomicBool, AtomicU16},
-            Arc, Mutex,
-        },
+        sync::{Arc, Mutex},
         thread,
         time::{Duration, Instant},
     };
@@ -945,8 +1008,7 @@ pub mod win32 {
 
     pub struct CompanionOwner {
         token: String,
-        port: Arc<AtomicU16>,
-        exited: Arc<AtomicBool>,
+        ready: Arc<ReadySignal>,
         child: Mutex<Option<Child>>,
         stdin: Mutex<Option<ChildStdin>>,
         pub prefs_dir: PathBuf,
@@ -969,19 +1031,19 @@ pub mod win32 {
             let stdin = child.stdin.take();
             let stdout = child.stdout.take();
             let stderr = child.stderr.take();
-            let port = Arc::new(AtomicU16::new(0));
-            let exited = Arc::new(AtomicBool::new(false));
+            let ready = Arc::new(ReadySignal::default());
             if let Some(out) = stdout {
-                let port_ref = Arc::clone(&port);
-                let exited_ref = Arc::clone(&exited);
+                let ready_ref = Arc::clone(&ready);
                 thread::spawn(move || {
                     for line in BufReader::new(out).lines().map_while(Result::ok) {
                         if let Some(CompanionEvent::Address(p)) = parse_companion_line(&line) {
-                            port_ref.store(p, Ordering::SeqCst);
+                            ready_ref.set_port(p);
                         }
                     }
-                    exited_ref.store(true, Ordering::SeqCst);
+                    ready_ref.mark_exited();
                 });
+            } else {
+                ready.mark_exited();
             }
             if let Some(err) = stderr {
                 thread::spawn(move || {
@@ -992,8 +1054,7 @@ pub mod win32 {
             }
             Ok(Self {
                 token,
-                port,
-                exited,
+                ready,
                 child: Mutex::new(Some(child)),
                 stdin: Mutex::new(stdin),
                 prefs_dir,
@@ -1001,13 +1062,7 @@ pub mod win32 {
         }
 
         fn send_json(&self, method: &str, path: &str, body: Option<&str>, timeout: Duration) -> Result<Vec<u8>, &'static str> {
-            if self.exited.load(Ordering::SeqCst) {
-                return Err("unavailable");
-            }
-            let port = self.port.load(Ordering::SeqCst);
-            if port < 1024 {
-                return Err("unavailable");
-            }
+            let port = self.ready.wait_port(STARTUP_WAIT_TIMEOUT)?;
             let req = build_management_request(method, path, port, &self.token, body)?;
             let addr = SocketAddr::from(([127, 0, 0, 1], port));
             let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).map_err(|_| "unavailable")?;
@@ -1086,6 +1141,7 @@ pub mod win32 {
         }
 
         pub fn shutdown(&self) {
+            self.ready.mark_exited();
             if let Ok(mut guard) = self.stdin.lock() {
                 drop(guard.take());
             }
@@ -1264,5 +1320,49 @@ mod tests {
             production_preferences_dir(Path::new(r"C:\Users\example")),
             PathBuf::from(r"C:\Users\example\BrightspaceContext\desktop")
         );
+    }
+
+    #[test]
+    fn ready_signal_waits_for_port_and_fails_closed_on_exit_or_timeout() {
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        // Already ready.
+        let immediate = ReadySignal::default();
+        immediate.set_port(47653);
+        assert_eq!(immediate.wait_port(Duration::from_millis(50)), Ok(47653));
+
+        // Delayed readiness succeeds.
+        let delayed = Arc::new(ReadySignal::default());
+        let delayed_tx = Arc::clone(&delayed);
+        let t1 = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(120));
+            delayed_tx.set_port(49152);
+        });
+        assert_eq!(delayed.wait_port(Duration::from_secs(2)), Ok(49152));
+        t1.join().unwrap();
+
+        // Low/invalid port is ignored and times out.
+        let invalid = ReadySignal::default();
+        invalid.set_port(80);
+        assert_eq!(invalid.wait_port(Duration::from_millis(80)), Err("unavailable"));
+
+        // Early exit wakes waiters immediately well before timeout.
+        let exited = Arc::new(ReadySignal::default());
+        let exited_tx = Arc::clone(&exited);
+        let started = Instant::now();
+        let t2 = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(60));
+            exited_tx.mark_exited();
+        });
+        assert_eq!(exited.wait_port(Duration::from_secs(3)), Err("unavailable"));
+        assert!(started.elapsed() < Duration::from_secs(1));
+        t2.join().unwrap();
+
+        // Exit after ready fails closed and ignores later port updates.
+        exited.set_port(49153);
+        assert_eq!(exited.wait_port(Duration::from_millis(50)), Err("unavailable"));
+        immediate.mark_exited();
+        assert_eq!(immediate.wait_port(Duration::from_millis(50)), Err("unavailable"));
     }
 }

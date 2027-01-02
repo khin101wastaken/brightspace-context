@@ -52,6 +52,7 @@ const messages: Record<string, string> = {
 };
 function Sidebar({
   live,
+  appMode,
   mode,
   commands,
   page,
@@ -60,6 +61,7 @@ function Sidebar({
 }: {
   page: Page;
   live: LiveStatus | null;
+  appMode: AppMode;
   go: (p: Page) => void;
   configured: boolean;
   mode: string;
@@ -112,7 +114,7 @@ function Sidebar({
         <span>Integrations</span>
       </button>
       <footer>
-        <span>{live ? 'Isolated profile' : 'Connections'}</span>
+        <span>{live && appMode !== 'production' ? 'Isolated profile' : 'Connections'}</span>
         <div title={'Chrome · ' + chrome}>
           <i /> <span>Chrome</span>
           <small className={chrome === 'Connected' ? 'online' : ''}>{chrome}</small>
@@ -353,6 +355,7 @@ function Home({
     <>
       <Sidebar
         live={live}
+        appMode={appMode}
         page={page}
         go={go}
         configured={configured}
@@ -573,7 +576,7 @@ function Home({
   );
 }
 const root = createRoot(document.getElementById('root')!);
-root.render(<p role="status">Opening preview…</p>);
+root.render(<p role="status">Opening…</p>);
 Promise.all([getStatus(), getAppMode()]).then(([status, appMode]) =>
   root.render(<Home status={status} appMode={appMode} />),
 );
